@@ -1,0 +1,4 @@
+bibtexparser>=1.4
+rispy>=0.7
+matplotlib>=3.7
+networkx>=3.0

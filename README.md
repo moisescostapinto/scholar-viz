@@ -1,0 +1,120 @@
+# Scholar Viz
+
+Aplicativo de desktop (Windows e Linux) que gera **relatórios com visualizações** a partir da biblioteca de referências exportada **manualmente** do Google Acadêmico.
+
+> **Importante:** o Google Acadêmico proíbe download automatizado de dados em seus Termos de Serviço. Este projeto **não faz scraping** — você exporta os arquivos manualmente pelo próprio site e o Scholar Viz cuida do resto.
+
+## Como exportar do Google Acadêmico
+
+1. No Google Acadêmico, monte sua lista de publicações (perfil ou resultados de busca).
+2. Clique no botão **Exportar** (ícone de download) e escolha o formato:
+   - **BibTeX** (`.bib`) — recomendado
+   - **CSV** — inclui número de citações
+   - **RIS** — usado por Zotero, Mendeley etc.
+3. Salve o arquivo e use-o no Scholar Viz.
+
+## Funcionalidades
+
+O relatório HTML gerado é autocontido (funciona offline, é só abrir no navegador) e inclui:
+
+- 📊 **Publicações por ano**
+- 👥 **Autores mais publicados**
+- 🔑 **Termos frequentes** (palavras-chave do arquivo ou, na falta delas, extraídos dos títulos)
+- 🏛️ **Periódicos e eventos** mais frequentes
+- 📈 **Mais citadas** (quando o CSV contém a coluna de citações)
+- 🕸️ **Rede de coautoria**
+- 🔢 **Cartões de estatísticas** (total de referências, autores, período, citações)
+- 📋 **Tabela completa** com todas as referências
+
+## Requisitos
+
+- Python 3.10 ou superior
+- Tkinter (vem com o Python no Windows; no Linux, instale com `sudo apt install python3-tk` se necessário)
+
+## Instalação
+
+### Windows
+
+```powershell
+# 1. Baixe ou clone este repositório e entre na pasta
+cd scholar-viz
+
+# 2. Crie um ambiente virtual e ative-o
+py -m venv venv
+venv\Scripts\activate
+
+# 3. Instale as dependências
+pip install -r requirements.txt
+```
+
+### Linux
+
+```bash
+# 1. Entre na pasta do projeto
+cd scholar-viz
+
+# 2. Crie um ambiente virtual e ative-o
+python3 -m venv venv
+source venv/bin/activate
+
+# 3. Instale as dependências
+pip install -r requirements.txt
+```
+
+## Uso
+
+### Interface gráfica (recomendado)
+
+```bash
+python app.py
+```
+
+1. Clique em **Procurar…** e selecione o arquivo exportado (`.bib`, `.ris` ou `.csv`).
+2. Escolha onde salvar o relatório HTML.
+3. Clique em **Gerar visualizações**.
+4. O relatório abre no navegador por padrão.
+
+### Linha de comando
+
+```bash
+python cli.py exemplos/exemplo.bib
+# ou definindo a saída:
+python cli.py exemplos/exemplo.csv -o relatorio.html
+```
+
+## Formatos aceitos
+
+| Formato | Extensão | Observações |
+|---|---|---|
+| BibTeX | `.bib` | Campos usados: `title`, `author`, `year`, `journal`/`booktitle`, `keywords` |
+| RIS | `.ris` | Campos usados: `TI`, `AU`, `PY`, `JO`/`T2`, `KW` |
+| CSV | `.csv` | Colunas reconhecidas: título, autores, ano, local/publicação, citações |
+
+No CSV, os nomes das colunas são detectados automaticamente (inclusive em português: `Título`, `Autores`, `Ano`, `Local`, `Citações`).
+
+## Exemplos
+
+A pasta `exemplos/` contém bibliotecas de teste nos três formatos:
+
+```bash
+python cli.py exemplos/exemplo.bib -o /tmp/relatorio.html
+```
+
+## Estrutura do projeto
+
+```
+scholar-viz/
+├── app.py               # Interface gráfica (Tkinter)
+├── cli.py               # Interface de linha de comando
+├── scholar_viz/
+│   ├── models.py        # Modelo de dados (Reference)
+│   ├── parsers.py       # Parsers BibTeX, RIS e CSV
+│   ├── visualize.py     # Gráficos (matplotlib + networkx)
+│   └── report.py        # Geração do relatório HTML
+├── exemplos/            # Bibliotecas de teste (.bib, .csv, .ris)
+└── requirements.txt
+```
+
+## Licença
+
+MIT
