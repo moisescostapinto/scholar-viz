@@ -3,3 +3,7 @@ __pycache__/
 venv/
 .venv/
 *_relatorio.html
+*_graficos/
+build/
+dist/
+*.spec

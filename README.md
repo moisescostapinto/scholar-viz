@@ -25,6 +25,7 @@ O relatório HTML gerado é autocontido (funciona offline, é só abrir no naveg
 - 🕸️ **Rede de coautoria**
 - 🔢 **Cartões de estatísticas** (total de referências, autores, período, citações)
 - 📋 **Tabela completa** com todas as referências
+- 🖼️ **Exportação dos gráficos em PNG individual** (na interface gráfica ou via `--png-dir` no CLI)
 
 ## Requisitos
 
@@ -71,8 +72,9 @@ python app.py
 
 1. Clique em **Procurar…** e selecione o arquivo exportado (`.bib`, `.ris` ou `.csv`).
 2. Escolha onde salvar o relatório HTML.
-3. Clique em **Gerar visualizações**.
-4. O relatório abre no navegador por padrão.
+3. (Opcional) Marque **"Também exportar gráficos em PNG individual"** e escolha a pasta.
+4. Clique em **Gerar visualizações**.
+5. O relatório abre no navegador por padrão.
 
 ### Linha de comando
 
@@ -80,6 +82,41 @@ python app.py
 python cli.py exemplos/exemplo.bib
 # ou definindo a saída:
 python cli.py exemplos/exemplo.csv -o relatorio.html
+# ou exportando também os gráficos em PNG individual:
+python cli.py exemplos/exemplo.csv --png-dir graficos/
+```
+
+## Gerando executáveis (PyInstaller)
+
+O script `build.py` gera **dois executáveis** na pasta `dist/`:
+
+| Executável | Descrição |
+|---|---|
+| `ScholarViz` / `ScholarViz.exe` | Interface gráfica (duplo clique abre a janela) |
+| `scholar-viz-cli` / `scholar-viz-cli.exe` | Versão de linha de comando |
+
+> **O build deve ser feito no sistema operacional de destino**: o PyInstaller não
+> compila entre plataformas. Ou seja, gere o `.exe` no Windows e o binário Linux no Linux.
+
+### Windows
+
+```powershell
+pip install -r requirements.txt -r requirements-build.txt
+python build.py
+```
+
+### Linux
+
+```bash
+pip install -r requirements.txt -r requirements-build.txt
+python build.py
+```
+
+O executável gráfico também aceita argumentos de linha de comando (nesse modo
+equivale ao `scholar-viz-cli`):
+
+```bash
+./dist/ScholarViz/ScholarViz exemplos/exemplo.csv -o relatorio.html --png-dir graficos/
 ```
 
 ## Formatos aceitos
@@ -106,13 +143,15 @@ python cli.py exemplos/exemplo.bib -o /tmp/relatorio.html
 scholar-viz/
 ├── app.py               # Interface gráfica (Tkinter)
 ├── cli.py               # Interface de linha de comando
+├── build.py             # Build dos executáveis com PyInstaller
 ├── scholar_viz/
 │   ├── models.py        # Modelo de dados (Reference)
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
-│   ├── visualize.py     # Gráficos (matplotlib + networkx)
+│   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
 │   └── report.py        # Geração do relatório HTML
 ├── exemplos/            # Bibliotecas de teste (.bib, .csv, .ris)
-└── requirements.txt
+├── requirements.txt
+└── requirements-build.txt  # Dependências apenas de build (PyInstaller)
 ```
 
 ## Licença

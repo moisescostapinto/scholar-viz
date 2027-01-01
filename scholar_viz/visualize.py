@@ -1,6 +1,13 @@
-"""Visualizações da biblioteca de referências (matplotlib, backend Agg — sem tela necessária)."""
+"""Visualizações da biblioteca de referências (matplotlib, backend Agg — sem tela necessária).
+
+Cada builder retorna uma figura matplotlib (ou None quando não há dados suficentes).
+A partir das figuras geramos:
+- imagens em base64 para o relatório HTML (build_charts)
+- arquivos PNG individuais (export_charts_png)
+"""
 import base64
 import io
+import os
 import re
 from collections import Counter
 
@@ -32,17 +39,17 @@ def _fig_to_base64(fig) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _barh(names: list, values: list, title: str, color=COR_PRIMARIA) -> str:
+def _barh(names: list, values: list, title: str, color=COR_PRIMARIA):
     fig, ax = plt.subplots(figsize=(8, max(2.5, 0.42 * len(names) + 1)))
     ax.barh(names[::-1], values[::-1], color=color)
     ax.set_title(title, fontsize=13, fontweight="bold")
     ax.set_xlabel("Quantidade")
     ax.spines[["top", "right"]].set_visible(False)
     fig.patch.set_facecolor("white")
-    return _fig_to_base64(fig)
+    return fig
 
 
-def chart_publications_per_year(refs: list) -> str | None:
+def chart_publications_per_year(refs: list):
     years = [r.year for r in refs if r.year]
     if not years:
         return None
@@ -54,10 +61,10 @@ def chart_publications_per_year(refs: list) -> str | None:
     ax.set_ylabel("Nº de publicações")
     ax.spines[["top", "right"]].set_visible(False)
     fig.patch.set_facecolor("white")
-    return _fig_to_base64(fig)
+    return fig
 
 
-def chart_top_authors(refs: list, n: int = 10) -> str | None:
+def chart_top_authors(refs: list, n: int = 10):
     counts = Counter(a for r in refs for a in r.authors)
     if not counts:
         return None
@@ -65,7 +72,7 @@ def chart_top_authors(refs: list, n: int = 10) -> str | None:
     return _barh([a for a, _ in top], [c for _, c in top], f"Top {n} autores")
 
 
-def chart_keywords(refs: list, n: int = 15) -> str:
+def chart_keywords(refs: list, n: int = 15):
     counts = Counter()
     has_keywords = any(r.keywords for r in refs)
     for r in refs:
@@ -84,7 +91,7 @@ def chart_keywords(refs: list, n: int = 15) -> str:
                  COR_SECUNDARIA)
 
 
-def chart_top_venues(refs: list, n: int = 10) -> str | None:
+def chart_top_venues(refs: list, n: int = 10):
     counts = Counter(r.venue for r in refs if r.venue)
     if not counts:
         return None
@@ -93,7 +100,7 @@ def chart_top_venues(refs: list, n: int = 10) -> str | None:
                  f"Periódicos e eventos ({'top ' + str(n) if len(top) > n else 'todos'})")
 
 
-def chart_top_cited(refs: list, n: int = 10) -> str | None:
+def chart_top_cited(refs: list, n: int = 10):
     cited = [(r.citations, r.title) for r in refs if r.citations]
     if not cited:
         return None
@@ -103,7 +110,7 @@ def chart_top_cited(refs: list, n: int = 10) -> str | None:
     return _barh(labels, [c for c, _ in top], "Mais citadas", "#059669")
 
 
-def chart_coauthorship_network(refs: list, max_authors: int = 15) -> str | None:
+def chart_coauthorship_network(refs: list, max_authors: int = 15):
     counts = Counter(a for r in refs for a in r.authors)
     if len(counts) < 2:
         return None
@@ -131,25 +138,46 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15) -> str | None:
     ax.set_title("Rede de coautoria (autor → sobrenome)", fontsize=13, fontweight="bold")
     ax.axis("off")
     fig.patch.set_facecolor("white")
-    return _fig_to_base64(fig)
+    return fig
+
+
+# (título no relatório, nome do arquivo PNG, builder)
+CHART_BUILDERS = [
+    ("Publicações por ano", "publicacoes_por_ano", chart_publications_per_year),
+    ("Autores mais publicados", "autores_mais_publicados", chart_top_authors),
+    ("Termos frequentes", "termos_frequentes", chart_keywords),
+    ("Periódicos e eventos", "periodicos_e_eventos", chart_top_venues),
+    ("Mais citadas", "mais_citadas", chart_top_cited),
+    ("Rede de coautoria", "rede_de_coautoria", chart_coauthorship_network),
+]
 
 
 def build_charts(refs: list) -> dict:
     """Gera todos os gráficos aplicáveis e retorna {título: imagem_base64}."""
     charts = {}
-    builders = [
-        ("Publicações por ano", chart_publications_per_year),
-        ("Autores mais publicados", chart_top_authors),
-        ("Termos frequentes", chart_keywords),
-        ("Periódicos e eventos", chart_top_venues),
-        ("Mais citadas", chart_top_cited),
-        ("Rede de coautoria", chart_coauthorship_network),
-    ]
-    for title, builder in builders:
-        image = builder(refs)
-        if image:
-            charts[title] = image
+    for title, _slug, builder in CHART_BUILDERS:
+        fig = builder(refs)
+        if fig is not None:
+            charts[title] = _fig_to_base64(fig)
     return charts
+
+
+def export_charts_png(refs: list, folder: str) -> list:
+    """Salva cada gráfico aplicável como arquivo PNG individual na pasta informada.
+
+    Retorna a lista de caminhos dos arquivos criados.
+    """
+    os.makedirs(folder, exist_ok=True)
+    saved = []
+    for index, (title, slug, builder) in enumerate(CHART_BUILDERS, start=1):
+        fig = builder(refs)
+        if fig is None:
+            continue
+        path = os.path.join(folder, f"{index:02d}_{slug}.png")
+        fig.savefig(path, format="png", dpi=150, bbox_inches="tight", facecolor="white")
+        plt.close(fig)
+        saved.append(path)
+    return saved
 
 
 def compute_stats(refs: list) -> dict:
