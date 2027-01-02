@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: "Scholar Viz"
+message: "Se você utilizar este software em sua pesquisa ou trabalho, por favor cite-o utilizando os metadados abaixo."
+type: software
+authors:
+  - family-names: "Costa Pinto"
+    given-names: "Moisés"
+    # orcid: "https://orcid.org" # Descomente e preencha caso deseje incluir seu ORCID
+version: "2.1.0"
+doi: "10.5281/zenodo.25900906"
+date-released: "2027-01-02"
+license: "MIT"
+repository-code: "https://github.com"
+url: "https://doi.org"
+abstract: >-
+  Software com instaladores e pacotes portáteis para Linux, Windows e macOS.
+  Inclui gráficos interativos, análise avançada, relatório HTML offline,
+  relatório PDF multipágina, análises contextuais por IA (modelos recentes e
+  busca ao vivo), enriquecimento multifonte (10 fontes) e verificação
+  automática de atualizações.
