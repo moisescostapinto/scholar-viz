@@ -161,10 +161,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSAO: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', inputs.versao) }}
         run: |
-          if gh release view "$VERSAO" >/dev/null 2>&1; then
-            gh release upload "$VERSAO" releases/* --clobber
+          echo "Publicando release ${VERSAO} em ${GITHUB_REPOSITORY}"
+          if gh release view "$VERSAO" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$VERSAO" releases/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$VERSAO" releases/* \
+              --repo "$GITHUB_REPOSITORY" \
               --title "Scholar Viz $VERSAO" \
               --notes "Versão $VERSAO com instaladores e pacotes portáteis para Linux (.deb e .tar.gz), Windows (.exe instalador e .zip) e macOS (.dmg e .zip). Inclui gráficos interativos, análise avançada, relatório HTML offline, relatório PDF multipágina, análises contextuais por IA (modelos recentes e busca ao vivo), enriquecimento multifonte (10 fontes) e verificação automática de atualizações."
           fi
