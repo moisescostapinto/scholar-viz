@@ -23,6 +23,7 @@ class Reference:
     doi: str = ""
     abstract: str = ""
     url: str = ""
+    oa_url: str = ""                               # link direto de acesso aberto (PDF/texto completo)
     doc_type: str = ""                             # Artigo, Livro, Capítulo, Conferência, Tese, Outro
     language: str = ""
     triage: str = ""                               # "", "incluir", "talvez", "excluir"

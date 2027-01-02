@@ -21,7 +21,8 @@ Recursos:
 - Aba Referências: ordenação clicável por coluna + painel de detalhes com
   DOI/URL clicável, resumo completo, triagem (Incluir/Talvez/Excluir),
   notas e cópia de citação (ABNT, APA, Chicago, IEEE) em 1 clique
-- Enriquecimento opcional online via OpenAlex / CrossRef (explícito,
+- Enriquecimento opcional online multifonte (OpenAlex, CrossRef, Semantic
+  Scholar, DataCite, Unpaywall, Europe PMC, arXiv, DBLP, SciELO e Oasisbr)
   desligado por padrão)
 """
 import io
@@ -42,7 +43,7 @@ from .ai_client import (AIConfig, PROVIDERS, fetch_available_models,
                         save_ai_config, test_ai_connection)
 from .citations import NOMES_FORMATOS, format_single_reference, formatar_referencias
 from .dedup import deduplicate_references, find_duplicates
-from .enrich import enrich_references
+from .enrich import DEFAULT_SOURCES, ENRICH_SOURCES, enrich_references, get_default_source_keys
 from .exporters import export_references
 from .filters import (anos_disponiveis, aplicar_filtros, doc_types_disponiveis,
                       idiomas_disponiveis, venues_disponiveis)
@@ -126,6 +127,8 @@ class ScholarVizApp(tk.Tk):
         self.include_ai_export = tk.BooleanVar(value=True)
 
         self._ai_config = load_ai_config()
+        self._enrich_email = ""
+        self._enrich_s2_key = ""
         self._ai_analyses = {}       # {slug: {"text", "provider", "provider_label", "model", "generated_at"}}
         self._ai_batch_running = False
         self._update_info = None
@@ -605,7 +608,7 @@ class ScholarVizApp(tk.Tk):
         menu_ferr.add_command(label="Analisar todos os gráficos com IA", command=self._analisar_todos_com_ia)
         menu_ferr.add_separator()
         menu_ferr.add_command(label="Detectar e mesclar duplicatas…", command=self._abrir_dedup_dialog)
-        menu_ferr.add_command(label="Enriquecer metadados (OpenAlex/CrossRef)…", command=self._enriquecer_online)
+        menu_ferr.add_command(label="Enriquecer metadados online…", command=self._enriquecer_online)
         menu_ferr.add_separator()
         menu_ferr.add_command(label="Abrir relatório HTML interativo", command=self._abrir_relatorio_html)
         menubar.add_cascade(label="Ferramentas", menu=menu_ferr)
@@ -657,7 +660,8 @@ class ScholarVizApp(tk.Tk):
             text=(
                 "Análise bibliométrica interativa para bibliotecas do\n"
                 "Google Acadêmico, Zotero e Mendeley.\n\n"
-                "Offline-first com enriquecimento opcional (OpenAlex/CrossRef)\n"
+                "Offline-first com enriquecimento opcional multifonte\n"
+                "(OpenAlex, CrossRef, Semantic Scholar, DataCite, SciELO, Oasisbr…)\n"
                 "e análises contextuais opcionais por IA (API key)."
             ),
             bg=cor("card"), fg=cor("texto"), font=(FONTE, 9), justify="left"
@@ -1836,37 +1840,192 @@ class ScholarVizApp(tk.Tk):
             messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
             return
         alvo = self._filtradas_atuais or self._refs
-        ok = messagebox.askyesno(
-            "Enriquecimento online (opcional)",
-            f"O Scholar Viz fará consultas públicas a OpenAlex e CrossRef para até "
-            f"{len(alvo)} referência(s) do recorte atual para preencher citações, DOI, "
-            "resumos, URLs e palavras-chave ausentes.\n\nDeseja continuar?",
-            parent=self,
-        )
-        if not ok:
-            return
-        self.status.config(text=f"Enriquecendo {len(alvo)} referência(s) via OpenAlex/CrossRef…")
 
-        def worker():
-            try:
-                res = enrich_references(alvo)
-                self.after(0, self._on_enriched, res)
-            except Exception as exc:
-                self.after(0, self._on_error, exc)
+        dlg = tk.Toplevel(self)
+        dlg.title("Enriquecer metadados online")
+        dlg.geometry("640x680")
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+        dlg.grab_set()
 
-        threading.Thread(target=worker, daemon=True).start()
+        card = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"),
+                        highlightthickness=1, bd=0)
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        ttk.Label(card, text="Selecionar fontes de enriquecimento", style="Secao.TLabel").pack(
+            anchor="w", padx=16, pady=(14, 2))
+        ttk.Label(
+            card,
+            text=f"Serão consultadas até {len(alvo)} referência(s) do recorte atual. "
+                 "Campos já preenchidos nunca são sobrescritos (exceto citações se o valor encontrado for maior).",
+            style="CardMuted.TLabel", wraplength=580
+        ).pack(anchor="w", padx=16, pady=(0, 8))
+
+        # Área rolável para a lista de fontes
+        list_wrap = tk.Frame(card, bg=cor("card"))
+        list_wrap.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+        src_canvas = tk.Canvas(list_wrap, bg=cor("card"), highlightthickness=0, bd=0)
+        src_sb = ttk.Scrollbar(list_wrap, orient="vertical", command=src_canvas.yview)
+        src_inner = tk.Frame(src_canvas, bg=cor("card"))
+        src_inner.bind("<Configure>", lambda _e: src_canvas.configure(scrollregion=src_canvas.bbox("all")))
+        src_item = src_canvas.create_window((0, 0), window=src_inner, anchor="nw")
+        src_canvas.bind("<Configure>", lambda e: src_canvas.itemconfig(src_item, width=e.width))
+        src_canvas.configure(yscrollcommand=src_sb.set)
+        src_canvas.pack(side="left", fill="both", expand=True)
+        src_sb.pack(side="right", fill="y")
+
+        def _on_src_wheel(ev):
+            lo, hi = src_canvas.yview()
+            if lo <= 0.0 and hi >= 1.0:
+                return
+            num = getattr(ev, "num", None)
+            delta = getattr(ev, "delta", 0)
+            step = -2 if num == 4 else (2 if num == 5 else (-2 if delta > 0 else 2))
+            src_canvas.yview_scroll(step, "units")
+
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            dlg.bind(seq, _on_src_wheel, add="+")
+
+        # OpenAlex e CrossRef sempre pré-marcados ao abrir o seletor
+        source_vars: dict[str, tk.BooleanVar] = {}
+        seen_groups: list[str] = []
+        for key, meta in ENRICH_SOURCES.items():
+            grp = meta["group"]
+            if grp not in seen_groups:
+                seen_groups.append(grp)
+                tk.Label(
+                    src_inner, text=grp, bg=cor("card"), fg=cor("primaria"),
+                    font=(FONTE_TITULO, 9, "bold"), anchor="w",
+                ).pack(fill="x", pady=(8 if len(seen_groups) > 1 else 2, 2))
+
+            var = tk.BooleanVar(value=(key in DEFAULT_SOURCES))
+            source_vars[key] = var
+            row = tk.Frame(src_inner, bg=cor("card"))
+            row.pack(fill="x", pady=1)
+            lbl_txt = meta["label"]
+            if key in DEFAULT_SOURCES:
+                lbl_txt += "  (padrão)"
+            ttk.Checkbutton(row, text=lbl_txt, variable=var).pack(anchor="w")
+            tk.Label(
+                row, text=f"    {meta['note']}", bg=cor("card"),
+                fg=cor("texto_suave"), font=(FONTE, 8), anchor="w", justify="left",
+            ).pack(fill="x", padx=(18, 0), pady=(0, 2))
+
+        quick_row = ttk.Frame(card, style="Card.TFrame")
+        quick_row.pack(fill="x", padx=16, pady=(2, 8))
+
+        def _so_padrao():
+            defaults = set(get_default_source_keys())
+            for k, v in source_vars.items():
+                v.set(k in defaults)
+
+        def _marcar_todas():
+            for v in source_vars.values():
+                v.set(True)
+
+        ttk.Button(quick_row, text="Só padrão (OpenAlex + CrossRef)", command=_so_padrao).pack(side="left", padx=(0, 6))
+        ttk.Button(quick_row, text="Marcar todas", command=_marcar_todas).pack(side="left")
+
+        opt_frame = tk.Frame(card, bg=cor("painel"), highlightbackground=cor("grade"), highlightthickness=1)
+        opt_frame.pack(fill="x", padx=16, pady=(0, 10))
+        opt_inner = tk.Frame(opt_frame, bg=cor("painel"))
+        opt_inner.pack(fill="x", padx=10, pady=8)
+
+        var_email = tk.StringVar(value=self._enrich_email)
+        var_s2_key = tk.StringVar(value=self._enrich_s2_key)
+        var_show_s2 = tk.BooleanVar(value=False)
+
+        tk.Label(opt_inner, text="E-mail (obrigatório apenas se marcar Unpaywall):",
+                 bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 8)).pack(anchor="w")
+        ttk.Entry(opt_inner, textvariable=var_email).pack(fill="x", pady=(2, 6))
+
+        tk.Label(opt_inner, text="Chave API Semantic Scholar (opcional, gratuita; usada só nesta sessão):",
+                 bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 8)).pack(anchor="w")
+        s2_row = tk.Frame(opt_inner, bg=cor("painel"))
+        s2_row.pack(fill="x", pady=(2, 0))
+        ent_s2 = ttk.Entry(s2_row, textvariable=var_s2_key, show="•")
+        ent_s2.pack(side="left", fill="x", expand=True)
+        ttk.Checkbutton(
+            s2_row, text="Mostrar", variable=var_show_s2,
+            command=lambda: ent_s2.config(show="" if var_show_s2.get() else "•")
+        ).pack(side="left", padx=(6, 0))
+
+        bar = ttk.Frame(card, style="Card.TFrame")
+        bar.pack(fill="x", padx=16, pady=(0, 12))
+
+        def _iniciar():
+            escolhidas = [k for k in ENRICH_SOURCES if source_vars[k].get()]
+            if not escolhidas:
+                messagebox.showwarning("Atenção", "Selecione pelo menos uma fonte.", parent=dlg)
+                return
+            email = var_email.get().strip()
+            s2_key = var_s2_key.get().strip()
+            if "unpaywall" in escolhidas and "@" not in email:
+                if not messagebox.askyesno(
+                    "Unpaywall sem e-mail",
+                    "O Unpaywall exige um e-mail válido para consultar PDFs em acesso aberto.\n"
+                    "Deseja continuar mesmo assim (o Unpaywall será pulado)?",
+                    parent=dlg,
+                ):
+                    return
+            self._enrich_email = email
+            self._enrich_s2_key = s2_key
+            dlg.destroy()
+
+            nomes = ", ".join(ENRICH_SOURCES[k]["label"] for k in escolhidas)
+            self.status.config(text=f"Enriquecendo {len(alvo)} referência(s) ({nomes})…")
+
+            def _progress(idx, total, _title, _changed):
+                if idx == 1 or idx == total or idx % 3 == 0:
+                    self.after(0, lambda i=idx, t=total: self.status.config(
+                        text=f"Enriquecendo {i}/{t} referência(s)…"
+                    ))
+
+            def worker():
+                try:
+                    res = enrich_references(
+                        alvo,
+                        progress_cb=_progress,
+                        sources=escolhidas,
+                        email=email,
+                        semantic_scholar_api_key=s2_key,
+                    )
+                    self.after(0, self._on_enriched, res)
+                except Exception as exc:
+                    self.after(0, self._on_error, exc)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        ttk.Button(bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(bar, text="Enriquecer selecionadas", style="Primary.TButton",
+                   command=_iniciar).pack(side="right")
+
+        dlg._source_vars = source_vars  # facilita verificação automatizada
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
 
     def _on_enriched(self, res: dict):
         self._atualizar_combos_filtros()
         self._info_export = f" · {res['atualizadas']} enriquecida(s)"
         self._refrescar()
-        messagebox.showinfo(
-            "Enriquecimento concluído",
-            f"Referências consultadas: {res['total']}\n"
-            f"Referências atualizadas: {res['atualizadas']}\n"
+        linhas = [
+            f"Referências consultadas: {res['total']}",
+            f"Referências atualizadas: {res['atualizadas']}",
             f"Campos preenchidos: {res['campos']}",
-            parent=self,
-        )
+        ]
+        por_fonte = res.get("por_fonte") or {}
+        if por_fonte:
+            linhas.append("")
+            linhas.append("Contribuições por fonte:")
+            for k, count in por_fonte.items():
+                lbl = ENRICH_SOURCES.get(k, {}).get("label", k)
+                linhas.append(f"  • {lbl}: {count} ref.")
+        avisos = res.get("avisos") or []
+        if avisos:
+            linhas.append("")
+            linhas.append("Avisos:")
+            for w in avisos:
+                linhas.append(f"  - {w}")
+        messagebox.showinfo("Enriquecimento concluído", "\n".join(linhas), parent=self)
 
     # --------------------------------------------------------- exportações
     def _exportar_dataset(self):
@@ -2139,6 +2298,9 @@ class ScholarVizApp(tk.Tk):
         self.btn_abrir_doi = ttk.Button(copy_bar, text="Abrir DOI/URL",
                                         command=self._abrir_link_ref, state="disabled")
         self.btn_abrir_doi.pack(side="left", padx=(6, 0))
+        self.btn_abrir_oa = ttk.Button(copy_bar, text="Abrir PDF (OA)",
+                                       command=self._abrir_oa_ref, state="disabled")
+        self.btn_abrir_oa.pack(side="left", padx=(4, 0))
 
         self.detail_meta = tk.Label(self.detail_frame, text="", bg=cor("card"),
                                     fg=cor("texto_suave"), font=(FONTE, 8), anchor="w")
@@ -2216,10 +2378,11 @@ class ScholarVizApp(tk.Tk):
             parts.append(f"{ref.citations} citações")
         self.detail_meta.config(text=" · ".join(parts))
         self.btn_abrir_doi.config(state="normal" if (ref.doi or ref.url) else "disabled")
+        self.btn_abrir_oa.config(state="normal" if ref.oa_url else "disabled")
 
         self.detail_abstract.config(state="normal")
         self.detail_abstract.delete("1.0", "end")
-        self.detail_abstract.insert("1.0", ref.abstract or "Resumo não disponível neste arquivo. Use 'Enriquecer' (OpenAlex/CrossRef) se desejar buscar.")
+        self.detail_abstract.insert("1.0", ref.abstract or "Resumo não disponível neste arquivo. Use 'Enriquecer ↗' para buscar nas fontes selecionadas.")
         self.detail_abstract.config(state="disabled")
 
         self.detail_notes.delete("1.0", "end")
@@ -2252,6 +2415,10 @@ class ScholarVizApp(tk.Tk):
         )
         if url:
             webbrowser.open(url)
+
+    def _abrir_oa_ref(self):
+        if self._selected_ref is not None and self._selected_ref.oa_url:
+            webbrowser.open(self._selected_ref.oa_url)
 
     def _atualizar_setas_tabela(self):
         seta = " ▼" if self._sort_rev else " ▲"

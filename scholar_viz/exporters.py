@@ -108,7 +108,7 @@ def export_ris(refs: list, path: str) -> int:
 
 _TABLE_HEADERS = [
     "Título", "Autores", "Ano", "Local", "Instituição", "Citações",
-    "Palavras-chave", "DOI", "URL", "Tipo", "Idioma", "Resumo", "Triagem", "Notas",
+    "Palavras-chave", "DOI", "URL", "Tipo", "Idioma", "Resumo", "Triagem", "Notas", "PDF (OA)",
 ]
 
 
@@ -128,6 +128,7 @@ def _ref_row(r) -> list:
         r.abstract,
         r.triage,
         r.notes,
+        r.oa_url,
     ]
 
 
