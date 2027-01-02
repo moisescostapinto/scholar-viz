@@ -55,6 +55,9 @@ def build():
         ]
         if os.path.isdir("assets"):
             cmd.extend(["--add-data", f"assets{os.pathsep}assets"])
+        data_dir = os.path.join("scholar_viz", "data")
+        if os.path.isdir(data_dir):
+            cmd.extend(["--add-data", f"{data_dir}{os.pathsep}{data_dir}"])
         if windowed:
             cmd.append("--windowed")  # sem janela de console (Windows)
             if icone:

@@ -18,6 +18,7 @@ class Reference:
     year: int | None = None
     venue: str = ""                                # periódico ou conferência
     institution: str = ""                          # instituição do autor (quando presente)
+    country: str = ""                              # país identificado (nome ou código ISO)
     citations: int | None = None
     keywords: list = field(default_factory=list)
     doi: str = ""

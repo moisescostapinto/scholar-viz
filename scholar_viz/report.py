@@ -17,7 +17,8 @@ import urllib.parse
 from datetime import datetime
 
 from . import visualize
-from .visualize import compute_stats
+from .visualize import (_fig_to_base64, chart_citations_world_map,
+                        compute_stats, dark_mode_ativo, set_dark_mode)
 
 _FAVICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
@@ -580,7 +581,8 @@ function makeAiCardHtml(slug, extraTitle) {
 function mountAiCards() {
   const mapped = new Set([
     'publicacoes_por_ano', 'citacoes_vs_ano', 'autores_mais_publicados',
-    'periodicos_e_eventos', 'nuvem_de_palavras', 'rede_de_coautoria'
+    'periodicos_e_eventos', 'nuvem_de_palavras', 'rede_de_coautoria',
+    'mapa_citacoes_pais'
   ]);
   document.querySelectorAll('[data-ai-slot]').forEach(slot => {
     slot.innerHTML = makeAiCardHtml(slot.dataset.aiSlot);
@@ -590,6 +592,10 @@ function mountAiCards() {
   const extraTitles = {
     termos_frequentes: 'Termos frequentes',
     mais_citadas: 'Mais citadas',
+    autores_mais_citados: 'Autores mais citados',
+    citacoes_por_ano: 'Citações por ano',
+    citacoes_por_pais: 'Citações por país',
+    termos_mais_citados: 'Termos mais citados',
     evolucao_tematica: 'Evolução temática por ano',
     heatmap_autor_ano: 'Heatmap Autor × Ano',
     lei_de_bradford: 'Lei de Bradford',
@@ -673,6 +679,24 @@ def generate_report(refs: list, output_path: str, source_name: str = "",
     ai_json = json.dumps(ai_payload, ensure_ascii=False).replace("</", "<\\/")
     js_code = _JS.replace("__DATA_JSON__", _serialize_refs(refs)).replace("__AI_JSON__", ai_json)
 
+    # Mapa-múndi Equal Earth embutido em base64 (100% offline) quando houver países identificados
+    world_map_section = ""
+    prev_dark = dark_mode_ativo()
+    try:
+        set_dark_mode(False)
+        fig_map = chart_citations_world_map(refs)
+        if fig_map is not None:
+            map_b64 = _fig_to_base64(fig_map)
+            world_map_section = (
+                '<section><h2>Mapa de citações por país '
+                '<small>projeção Equal Earth (Terra Igual)</small></h2>'
+                f'<img src="data:image/png;base64,{map_b64}" alt="Mapa de citações por país (Equal Earth)" '
+                'style="width:100%;height:auto;border-radius:10px">'
+                '<div data-ai-slot="mapa_citacoes_pais"></div></section>'
+            )
+    finally:
+        set_dark_mode(prev_dark)
+
     doc = f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -717,6 +741,7 @@ def generate_report(refs: list, output_path: str, source_name: str = "",
   </div>
   <section><h2>Palavras-chave e termos frequentes <small>clique para filtrar</small></h2><div id="chart-kw" class="kw-cloud"></div><div data-ai-slot="nuvem_de_palavras"></div></section>
   <section><h2>Rede interativa de coautoria <small>passe o mouse ou clique em um autor</small></h2><div id="chart-net"></div><div data-ai-slot="rede_de_coautoria"></div></section>
+  {world_map_section}
   <section id="extra-ai-section" style="display:none"><h2>Análises adicionais por IA <small>gráficos complementares e avançados</small></h2><div id="extra-ai-list"></div></section>
   <section>
     <h2>Referências <small>clique no cabeçalho para ordenar</small></h2>

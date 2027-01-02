@@ -32,7 +32,8 @@ from datetime import datetime
 import numpy as np
 
 from . import __version__
-from .visualize import _termos_frequentes
+from .countries import aggregate_citations_by_country
+from .visualize import STOPWORDS, _termos_frequentes
 
 PROVIDERS = {
     "openai": {
@@ -628,6 +629,60 @@ def build_chart_context(slug: str, title: str, refs: list, stats: dict,
         for r in top:
             a0 = r.authors[0] if r.authors else "Sem autor"
             details.append(f"- {r.title[:100]} ({a0}, {r.year or 's.d.'}): {r.citations} citações")
+
+    elif slug == "autores_mais_citados":
+        cit_autor = Counter()
+        for r in refs:
+            if r.citations:
+                for a in r.authors:
+                    cit_autor[a] += r.citations
+        details.append(f"Total de citações acumuladas (por autoria): {sum(cit_autor.values())}")
+        details.append("Autores mais citados:")
+        for a, c in cit_autor.most_common(top_n or 10):
+            details.append(f"- {a}: {c} citações")
+
+    elif slug == "citacoes_por_ano":
+        by_year = Counter()
+        for r in refs:
+            if r.year and r.citations is not None:
+                by_year[r.year] += r.citations
+        ordered = sorted(by_year.items())
+        if top_n and len(ordered) > top_n:
+            ordered = ordered[-top_n:]
+        details.append("Total de citações por ano de publicação:")
+        for y, c in ordered:
+            details.append(f"- {y}: {c} citações")
+
+    elif slug in ("citacoes_por_pais", "mapa_citacoes_pais"):
+        agg, identified, total_refs = aggregate_citations_by_country(refs)
+        ordered = sorted(agg.values(), key=lambda x: x["citations"], reverse=True)
+        details.append(f"Cobertura geográfica: {identified} de {total_refs} trabalhos com país identificado")
+        details.append("Citações por país (com trabalho mais citado e autor):")
+        for e in ordered[: (top_n or 12)]:
+            details.append(
+                f"- {e['name']}: {e['citations']} citações em {e['papers']} trabalho(s); "
+                f"mais citado: \"{e['top_title'][:70]}\" ({e['top_author']}, {e['top_citations']} cit.)"
+            )
+
+    elif slug == "termos_mais_citados":
+        has_kw = any(r.keywords for r in refs)
+        term_cit = Counter()
+        for r in refs:
+            if not r.citations:
+                continue
+            if has_kw and r.keywords:
+                bag = {k.lower().strip() for k in r.keywords if k.strip()}
+            else:
+                bag = {w for w in re.findall(r"[A-Za-zÀ-ÿ]{4,}", (r.title or "").lower())
+                       if w not in STOPWORDS}
+            if incluir_resumo and getattr(r, "abstract", ""):
+                bag |= {w for w in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.abstract.lower())
+                        if w not in STOPWORDS}
+            for t in bag:
+                term_cit[t] += r.citations
+        details.append("Termos com maior soma de citações:")
+        for t, c in term_cit.most_common(top_n or 15):
+            details.append(f"- {t}: {c} citações")
 
     elif slug == "rede_de_coautoria":
         counts = Counter(a for r in refs for a in r.authors)

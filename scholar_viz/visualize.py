@@ -18,10 +18,15 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+from matplotlib.collections import PatchCollection
+from matplotlib.colors import Normalize, PowerNorm
+from matplotlib.patches import Polygon as MplPolygon
 import matplotlib.pyplot as plt
 import networkx as nx
 import numpy as np
 
+from .countries import (aggregate_citations_by_country, equal_earth_outline,
+                        equal_earth_project, load_world_countries)
 from .models import Reference
 
 STOPWORDS = set("""
@@ -774,6 +779,270 @@ def chart_wordcloud_compare(refs: list, n: int | None = None, log_scale: bool = 
     return fig
 
 
+# ----------------------------------------------------------- gráficos de citações
+def chart_most_cited_authors(refs: list, n: int = 10, log_scale: bool = False,
+                             incluir_resumo: bool = False):
+    """Soma de citações por autor (top N)."""
+    cit_autor = Counter()
+    for r in refs:
+        if r.citations:
+            for a in r.authors:
+                cit_autor[a] += r.citations
+    if not cit_autor:
+        return None
+    top = cit_autor.most_common(n or 10)
+    names = [a for a, _ in top]
+    vals = [c for _, c in top]
+    fig = _barh(names, vals, f"Autores mais citados (top {len(top)})",
+                color=cor("primaria"), highlight_top=True)
+    ax = fig.axes[0]
+    if log_scale and max(vals) > 0:
+        ax.set_xscale("log")
+        ax.set_xlabel("Citações (escala log)", color=cor("texto_suave"), fontsize=9.5)
+    else:
+        ax.set_xlabel("Citações acumuladas", color=cor("texto_suave"), fontsize=9.5)
+    bars = list(ax.containers[0]) if ax.containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "autor",
+        "labels": names[::-1],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": sum(cit_autor.values()) or 1,
+        "bars": bars,
+        "unit": "citações",
+    }
+    return fig
+
+
+def chart_citations_per_year(refs: list, n: int | None = None, log_scale: bool = False,
+                             incluir_resumo: bool = False):
+    """Total de citações acumuladas por ano de publicação."""
+    by_year = Counter()
+    has_any = False
+    for r in refs:
+        if r.year and r.citations is not None:
+            by_year[r.year] += r.citations
+            has_any = True
+    if not has_any or sum(by_year.values()) == 0:
+        return None
+    ordered = sorted(by_year.items())
+    if n and len(ordered) > n:
+        ordered = ordered[-n:]
+    cnt = len(ordered)
+    vals = [c for _, c in ordered]
+    pico = max(vals) if vals else 0
+    cores = [cor("amber") if (c == pico and cnt > 1) else cor("destaque") for c in vals]
+    fig, ax = _novo_fig((max(8.0, 0.58 * cnt + 2), 3.9))
+    x = list(range(cnt))
+    bars = ax.bar(x, vals, color=cores, width=0.66)
+    ax.bar_label(bars, padding=3, fontsize=8.6, fontweight="bold", color=cor("texto"))
+    ax.margins(y=0.18)
+    ax.set_xticks(x)
+    labels = [str(y) for y, _ in ordered]
+    if cnt > 6:
+        ax.set_xticklabels(labels, rotation=42, ha="right", fontsize=8.8)
+    else:
+        ax.set_xticklabels(labels)
+    if log_scale and max(vals) > 0:
+        ax.set_yscale("symlog", linthresh=1)
+        ylabel = "Citações (escala log)"
+    else:
+        ylabel = "Total de citações"
+    _estilizar_ax(ax, "Citações por ano de publicação", ylabel=ylabel, grid_axis="y")
+    ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    fig._sv_meta = {
+        "kind": "bar_v",
+        "filter_key": "ano",
+        "labels": [y for y, _ in ordered],
+        "display_labels": labels,
+        "values": vals,
+        "total": sum(vals) or 1,
+        "bars": list(bars),
+        "unit": "citações",
+    }
+    return fig
+
+
+def chart_citations_by_country(refs: list, n: int = 12, log_scale: bool = False,
+                               incluir_resumo: bool = False):
+    """Total de citações por país identificado (a partir de país/instituição)."""
+    agg, identified, total_refs = aggregate_citations_by_country(refs)
+    if not agg:
+        return None
+    ordered = sorted(agg.values(), key=lambda x: x["citations"], reverse=True)
+    if not any(x["citations"] > 0 for x in ordered):
+        return None
+    top = ordered[: (n or 12)]
+    names = [e["name"] for e in top]
+    vals = [e["citations"] for e in top]
+    fig = _barh(names, vals, f"Citações por país ({identified} de {total_refs} com país)",
+                color=cor("teal"), highlight_top=True)
+    ax = fig.axes[0]
+    if log_scale and max(vals) > 0:
+        ax.set_xscale("log")
+        ax.set_xlabel("Citações (escala log)", color=cor("texto_suave"), fontsize=9.5)
+    else:
+        ax.set_xlabel("Citações acumuladas", color=cor("texto_suave"), fontsize=9.5)
+    bars = list(ax.containers[0]) if ax.containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "ref",
+        "refs": [e["top_ref"] for e in top[::-1]],
+        "labels": [
+            f"{e['name']} ({e['papers']} trab. · topo: {e['top_title'][:34]})"
+            for e in top[::-1]
+        ],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": sum(e["citations"] for e in ordered) or 1,
+        "bars": bars,
+        "unit": "citações",
+    }
+    return fig
+
+
+def chart_citations_world_map(refs: list, n: int | None = None, log_scale: bool = False,
+                              incluir_resumo: bool = False):
+    """Mapa-múndi coroplético na projeção Equal Earth (Terra Igual) por citações."""
+    agg, identified, total_refs = aggregate_citations_by_country(refs)
+    if not agg or not any(e["citations"] > 0 for e in agg.values()):
+        return None
+
+    world = load_world_countries()
+    vmax = max(e["citations"] for e in agg.values()) or 1
+    cmap_name = "YlGnBu" if dark_mode_ativo() else "YlOrRd"
+    cmap_base = matplotlib.colormaps[cmap_name]
+    # Trunca o início quase branco para manter contraste visível mesmo com poucas citações
+    cmap = matplotlib.colors.ListedColormap(cmap_base(np.linspace(0.18, 1.0, 256)))
+    norm = PowerNorm(gamma=0.6, vmin=0, vmax=vmax) if not log_scale else Normalize(vmin=0, vmax=math.log1p(vmax))
+
+    ocean_bg = "#0F1B30" if dark_mode_ativo() else "#EBF2FA"
+    land_empty = "#1E293B" if dark_mode_ativo() else "#E2E8F0"
+    border_col = "#334155" if dark_mode_ativo() else "#94A3B8"
+    grat_col = "#1E3352" if dark_mode_ativo() else "#CBD5E1"
+
+    fig, ax = _novo_fig((10.0, 5.3))
+    # Silhueta do globo Equal Earth
+    ox, oy = equal_earth_outline(steps=90)
+    globe = MplPolygon(list(zip(ox, oy)), closed=True, facecolor=ocean_bg,
+                       edgecolor=border_col, linewidth=1.0, zorder=0)
+    ax.add_patch(globe)
+
+    # Grade sutil de meridianos e paralelos
+    for lat in (-60, -30, 0, 30, 60):
+        pts = [equal_earth_project(lon, lat) for lon in range(-180, 181, 4)]
+        ax.plot([p[0] for p in pts], [p[1] for p in pts],
+                color=grat_col, linewidth=0.45, alpha=0.65, zorder=1)
+    for lon in (-120, -60, 0, 60, 120):
+        pts = [equal_earth_project(lon, lat) for lat in range(-90, 91, 4)]
+        ax.plot([p[0] for p in pts], [p[1] for p in pts],
+                color=grat_col, linewidth=0.45, alpha=0.65, zorder=1)
+
+    poly_meta = []  # lista para hit-testing interativo (ring projetado + iso3)
+    patches = []
+    facecolors = []
+    edgecolors = []
+    for c in world:
+        iso3 = c["iso3"]
+        entry = agg.get(iso3)
+        cits = entry["citations"] if entry else 0
+        if cits > 0:
+            val_norm = math.log1p(cits) if log_scale else cits
+            t = max(0.0, min(1.0, float(norm(val_norm))))
+            fc = cmap(t)
+            ec = "#F8FAFC" if dark_mode_ativo() else "#475569"
+        else:
+            fc = land_empty
+            ec = border_col
+
+        for ring in c["rings"]:
+            proj = [equal_earth_project(lon, lat) for lon, lat in ring]
+            patches.append(MplPolygon(proj, closed=True))
+            facecolors.append(fc)
+            edgecolors.append(ec)
+            poly_meta.append((iso3, c["name_pt"], proj, entry))
+
+    col = PatchCollection(patches, facecolors=facecolors, edgecolors=edgecolors,
+                          linewidths=0.45, zorder=2)
+    ax.add_collection(col)
+
+    ax.set_xlim(min(ox) * 1.03, max(ox) * 1.03)
+    ax.set_ylim(min(oy) * 1.05, max(oy) * 1.05)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    sm_norm = PowerNorm(gamma=0.6, vmin=0, vmax=vmax) if not log_scale else Normalize(vmin=0, vmax=vmax)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=sm_norm)
+    sm.set_array([])
+    cbar = fig.colorbar(sm, ax=ax, orientation="horizontal", fraction=0.046,
+                        pad=0.03, shrink=0.52, aspect=28)
+    cbar.ax.tick_params(colors=cor("texto_suave"), labelsize=8.2)
+    cbar.outline.set_edgecolor(cor("grade"))
+    cbar.set_label(
+        "Citações acumuladas por país" + (" (escala log)" if log_scale else ""),
+        color=cor("texto_suave"), fontsize=8.8
+    )
+
+    ax.set_title(
+        f"Mapa de citações por país · Equal Earth ({identified} de {total_refs} com país)",
+        fontsize=12.2, fontweight="bold", color=cor("texto"), pad=10
+    )
+    total_cit = sum(e["citations"] for e in agg.values()) or 1
+    fig._sv_meta = {
+        "kind": "world_map",
+        "polygons": poly_meta,
+        "total": total_cit,
+    }
+    return fig
+
+
+def chart_most_cited_terms(refs: list, n: int = 15, log_scale: bool = False,
+                           incluir_resumo: bool = False):
+    """Termos/palavras-chave somando as citações dos trabalhos onde ocorrem."""
+    has_keywords = any(r.keywords for r in refs)
+    term_cit = Counter()
+    for r in refs:
+        if not r.citations:
+            continue
+        if has_keywords and r.keywords:
+            bag = {k.lower().strip() for k in r.keywords if k.strip()}
+        else:
+            bag = {w for w in re.findall(r"[A-Za-zÀ-ÿ]{4,}", (r.title or "").lower())
+                   if w not in STOPWORDS}
+        if incluir_resumo and getattr(r, "abstract", ""):
+            bag |= {w for w in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.abstract.lower())
+                    if w not in STOPWORDS}
+        for t in bag:
+            term_cit[t] += r.citations
+    if not term_cit:
+        return None
+    top = term_cit.most_common(n or 15)
+    names = [t for t, _ in top]
+    vals = [c for _, c in top]
+    sufixo = " (incl. resumos)" if incluir_resumo else ("" if has_keywords else " (títulos)")
+    fig = _barh(names, vals, f"Termos mais citados{sufixo}",
+                color=cor("secundaria"), highlight_top=True)
+    ax = fig.axes[0]
+    if log_scale and max(vals) > 0:
+        ax.set_xscale("log")
+        ax.set_xlabel("Citações (escala log)", color=cor("texto_suave"), fontsize=9.5)
+    else:
+        ax.set_xlabel("Citações somadas", color=cor("texto_suave"), fontsize=9.5)
+    bars = list(ax.containers[0]) if ax.containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "palavra_chave",
+        "labels": names[::-1],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": sum(term_cit.values()) or 1,
+        "bars": bars,
+        "unit": "citações",
+    }
+    return fig
+
+
 # (título no relatório, nome do arquivo PNG, builder)
 CHART_BUILDERS = [
     ("Publicações por ano", "publicacoes_por_ano", chart_publications_per_year),
@@ -781,8 +1050,16 @@ CHART_BUILDERS = [
     ("Termos frequentes", "termos_frequentes", chart_keywords),
     ("Nuvem de palavras", "nuvem_de_palavras", chart_nuvem_palavras),
     ("Periódicos e eventos", "periodicos_e_eventos", chart_top_venues),
-    ("Mais citadas", "mais_citadas", chart_top_cited),
     ("Rede de coautoria", "rede_de_coautoria", chart_coauthorship_network),
+]
+
+CITATION_CHART_BUILDERS = [
+    ("Mais citadas", "mais_citadas", chart_top_cited),
+    ("Autores mais citados", "autores_mais_citados", chart_most_cited_authors),
+    ("Citações por ano", "citacoes_por_ano", chart_citations_per_year),
+    ("Citações por país", "citacoes_por_pais", chart_citations_by_country),
+    ("Mapa de citações por país", "mapa_citacoes_pais", chart_citations_world_map),
+    ("Termos mais citados", "termos_mais_citados", chart_most_cited_terms),
 ]
 
 ADVANCED_CHART_BUILDERS = [
@@ -799,7 +1076,7 @@ ADVANCED_CHART_BUILDERS = [
 def build_charts(refs: list, include_advanced: bool = True) -> dict:
     """Gera gráficos aplicáveis e retorna {título: imagem_base64}."""
     charts = {}
-    pool = CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
+    pool = CHART_BUILDERS + CITATION_CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
     for title, _slug, builder in pool:
         fig = builder(refs)
         if fig is not None:
@@ -811,7 +1088,7 @@ def export_charts_png(refs: list, folder: str, include_advanced: bool = True) ->
     """Salva cada gráfico aplicável como PNG individual na pasta informada."""
     os.makedirs(folder, exist_ok=True)
     saved = []
-    pool = CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
+    pool = CHART_BUILDERS + CITATION_CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
     for index, (title, slug, builder) in enumerate(pool, start=1):
         fig = builder(refs)
         if fig is None:

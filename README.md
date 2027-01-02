@@ -6,280 +6,140 @@
   </picture>
 </p>
 
-# Scholar Viz: Versão Beta
+# Scholar Viz v2.1.0
 
-Aplicativo de desktop (Windows, Linux e macOS) que gera **relatórios com visualizações** a partir de bibliotecas de referências exportadas **manualmente** do Google Acadêmico, **Zotero** ou **Mendeley**.
+Aplicativo de desktop (Linux, Windows e macOS) para análise bibliométrica interativa a partir de bibliotecas exportadas do Google Acadêmico, **Zotero**, **Mendeley** ou planilhas acadêmicas.
 
-> **Importante:** o Google Acadêmico proíbe download automatizado de dados em seus Termos de Serviço. Este projeto **não faz scraping** — você exporta os arquivos manualmente pelo próprio site e o Scholar Viz cuida do resto.
+> **Importante:** o Google Acadêmico proíbe download automatizado em seus Termos de Serviço. O Scholar Viz **não faz scraping**: você importa seus arquivos manualmente e todo o restante funciona **100% offline por padrão**. Consultas online (enriquecimento de metadados e análises por IA) acontecem apenas quando acionadas explicitamente por você.
 
-## Como exportar do Google Acadêmico
+## Novidades da versão 2.1.0
 
-1. No Google Acadêmico, monte sua lista de publicações (perfil ou resultados de busca).
-2. Clique no botão **Exportar** (ícone de download) e escolha o formato:
-   - **BibTeX** (`.bib`) — recomendado
-   - **CSV** — inclui número de citações
-   - **RIS** — usado por Zotero, Mendeley etc.
-3. Salve o arquivo e use-o no Scholar Viz.
+- **Barra lateral em menus dropdown (recolhíveis):** `1. Fonte de dados` abre sempre expandido ao iniciar, enquanto `2. Saída e exportações` e `3. Filtros` iniciam recolhidos com seta à direita para expandir.
+- **Conexão de IA centralizada no menu `Ferramentas`:** acesse `Ferramentas > Configurar IA (API key)…` (com suporte aos modelos mais recentes e botão `Atualizar modelos`).
+- **Nova aba `Citações`:** reúne 6 gráficos dedicados ao impacto:
+  - **Mais citadas** (movido da aba `Gráficos`)
+  - **Autores mais citados**
+  - **Citações por ano**
+  - **Citações por país**
+  - **Mapa de citações por país (Equal Earth / Terra Igual):** mapa-múndi interativo com cores de intensidade por citações e tooltip ao passar o mouse exibindo país, número de citações, trabalho mais citado e autor (clique para abrir detalhes do artigo).
+  - **Termos mais citados**
+- **Relatórios HTML e PDF atualizados:** incluem os novos gráficos de citações e o mapa-múndi Equal Earth (offline, embutido).
 
-## Funcionalidades
+## Principais funcionalidades
 
-O relatório HTML gerado é autocontido (funciona offline) e a **interface gráfica
-exibe tudo dentro da própria janela**, sem depender do navegador:
+- **Abas organizadas:**
+  - **Gráficos:** Publicações por ano (`Top: Tudo` por padrão), Autores mais publicados, Termos frequentes, Nuvem de palavras (com exportação em PNG e `.txt` no formato `palavra, numero`), Periódicos e eventos e Rede de coautoria.
+  - **Citações:** os 6 gráficos de impacto descritos acima, incluindo o mapa-múndi interativo na projeção **Equal Earth**.
+  - **Análise Avançada:** Dispersão Citações × Ano, Evolução temática por ano, Heatmap Autor × Ano, Lei de Bradford, Lei de Lotka, Coocorrência de palavras-chave e Nuvem comparativa entre períodos.
+  - **Rede interativa:** 3 modos (*Coautoria*, *Palavras-chave*, *Instituições*), comunidades automáticas, zoom/pan/arraste livre, busca, vínculo mínimo e slider temporal com Play/Pause.
+  - **Referências:** tabela ordenável com painel de detalhes, resumo, DOI/URL clicável, botão **Abrir PDF (OA)** quando houver acesso aberto, triagem (*Incluir / Talvez / Excluir*), notas e cópia de citação (ABNT, APA, Chicago, IEEE) em 1 clique.
+- **Interatividade nativa em todos os gráficos:** hover tooltip com valor exato e `%`, cross-filtering por clique, seletor **Top N**, **Escala log**, **Tela cheia** e **Baixar PNG (150 DPI)**.
+- **KPIs e métricas:** Referências, Autores, Período, Citações, Média cit., Índice h, i10, Média de autores, % de coautoria e Crescimento (CAGR).
+- **Enriquecimento multifonte opcional (10 fontes):** OpenAlex e CrossRef (sempre pré-marcados no seletor), Semantic Scholar (chave gratuita opcional), DataCite, Unpaywall (PDF OA por e-mail), Europe PMC (PubMed), arXiv, DBLP, SciELO (ArticleMeta via PID) e Oasisbr / BDTD (IBICT).
+- **IA contextual opcional (API key):** OpenAI (ChatGPT), Anthropic (Claude), Google (Gemini), DeepSeek, Qwen, Maritaca AI, Groq, OpenRouter e provedores compatíveis com OpenAI (Ollama/LM Studio). Análises abaixo de cada gráfico com **Leia mais**, **Copiar texto** e exportação opcional para HTML e PDF.
+- **Exportações e projetos:**
+  - **Relatório HTML interativo offline** (filtros ao vivo, gráficos SVG, rede, tabela ordenável, cards de IA e mapa Equal Earth).
+  - **Relatório PDF multipágina** (capa com indicadores gerais + 1 gráfico por página com análise).
+  - **Exportar citações** (ABNT, APA, Chicago, IEEE).
+  - **Exportar recorte** limpo (`.bib`, `.ris`, `.csv`, `.xlsx`, incluindo coluna `PDF (OA)`).
+  - **Projetos salvos `.sviz`** (`Ctrl+S` / `Ctrl+O`) preservando filtros, triagem, notas, tema e análises de IA (chaves de API nunca são gravadas no projeto).
+- **Importação múltipla e deduplicação:** mescle vários arquivos (`+ Mesclar`) e detecte/mescle duplicatas por DOI ou similaridade de título+ano.
+- **Atualização automática:** menu `Ajuda > Atualização` e checagem silenciosa de novas releases e commits em `main`.
+- **Rolagem global fluida** com a rodinha do mouse nas abas `Gráficos`, `Citações`, `Análise Avançada` e na barra lateral.
+- **Tema claro e escuro** alternável no canto superior direito.
 
-- 🖥️ **Janela integrada** com cartões de estatísticas, aba de **gráficos embutidos**
-  (rolável) e aba de **tabela com todas as referências**
-- 📊 **Publicações por ano**
-- 👥 **Autores mais publicados**
-- 🔑 **Termos frequentes** (palavras-chave do arquivo ou, na falta delas, extraídos dos títulos)
-- 🏛️ **Periódicos e eventos** mais frequentes
-- 📈 **Mais citadas** (quando o CSV contém a coluna de citações)
-- 🕸️ **Rede de coautoria**
-- 🔢 **Cartões de estatísticas** (total de referências, autores, período, citações)
-- 📋 **Tabela completa** com todas as referências
-- 🖼️ **Exportação dos gráficos em PNG individual** (na interface gráfica ou via `--png-dir` no CLI)
-- ⬇️ **Botão "Baixar gráfico"** no canto superior direito de cada gráfico (PNG em alta resolução)
-- 🔢 **Total de cada variável exibido no final de cada barra** dos gráficos
-- 🕸️ **Aba "Rede interativa"**: nós visíveis proporcionais às citações, **hover** com nome completo e afiliação do autor e **clique para expandir/recolher** os clusters de colaboração
-- ☁️ **Nuvem de palavras** entre os gráficos (das keywords ou dos títulos)
-- 🌗 **Tema claro e escuro** — alterne pelo botão no canto superior direito da janela
-- 🔢 **Versão Beta** identificada no título da janela
+## Download e instalação (Releases do GitHub)
 
-## Requisitos
+Baixe o instalador da sua plataforma na página de **[Releases](https://github.com/moisescostapinto/scholar-viz/releases/latest)**:
 
+| Plataforma | Arquivo | Como instalar |
+|---|---|---|
+| **Linux (Ubuntu/Debian)** | `scholar-viz_2.1.0_all.deb` | `sudo apt install ./scholar-viz_2.1.0_all.deb` |
+| **Linux (portátil)** | `ScholarViz-v2.1.0-linux-x86_64.tar.gz` | Extraia e execute `./ScholarViz/ScholarViz` |
+| **Windows (instalador)** | `ScholarViz-v2.1.0-windows-setup.exe` | Dê duplo clique e siga o assistente (Inno Setup) |
+| **Windows (portátil)** | `ScholarViz-v2.1.0-windows-x64.zip` | Extraia e execute `ScholarViz\ScholarViz.exe` |
+| **macOS (instalador)** | `ScholarViz-v2.1.0-macos.dmg` | Abra o `.dmg` e arraste `ScholarViz.app` para `Aplicativos` |
+| **macOS (portátil)** | `ScholarViz-v2.1.0-macos.zip` | Extraia e abra `ScholarViz.app` |
+
+> **Observação sobre segurança:** os executáveis desta versão não possuem assinatura digital paga (Apple Developer / Authenticode). Na primeira abertura, o Windows SmartScreen ou o macOS Gatekeeper podem exibir um aviso pedindo confirmação para executar.
+
+## Instalação a partir do código-fonte
+
+### Requisitos
 - Python 3.10 ou superior
-- Tkinter (vem com o Python no Windows; no Linux, instale com `sudo apt install python3-tk` se necessário)
+- Tkinter (incluído no Windows/macOS; no Linux: `sudo apt install python3-tk`)
 
-## Instalação
-
-### Windows
-
-```powershell
-# 1. Baixe ou clone este repositório e entre na pasta
-cd scholar-viz
-
-# 2. Crie um ambiente virtual e ative-o
-py -m venv venv
-venv\Scripts\activate
-
-# 3. Instale as dependências
-pip install -r requirements.txt
-```
-
-### Linux
-
+### Linux / macOS
 ```bash
-# 1. Entre na pasta do projeto
+git clone https://github.com/moisescostapinto/scholar-viz.git
 cd scholar-viz
-
-# 2. Crie um ambiente virtual e ative-o
 python3 -m venv venv
 source venv/bin/activate
-
-# 3. Instale as dependências
 pip install -r requirements.txt
-```
-
-### Ubuntu / Debian (pacote .deb — recomendado)
-
-```bash
-# Baixe o arquivo scholar-viz_2.0.0_all.deb e instale:
-sudo apt install ./scholar-viz_2.0.0_all.deb
-
-# Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
-scholar-viz
-```
-
-O pacote instala o aplicativo no menu de aplicativos e as dependências via apt
-(`python3>=3.10`, `python3-tk`, `python3-matplotlib`, `python3-networkx`).
-Requer Ubuntu 22.04 ou superior.
-
-## Uso
-
-### Interface gráfica (recomendado)
-
-```bash
 python app.py
 ```
 
-1. Clique em **Procurar arquivo…** e selecione o arquivo exportado (`.bib`, `.ris` ou `.csv`).
-2. (Opcional) Escolha o destino do relatório HTML e marque a exportação de PNGs.
-3. Clique em **Gerar visualizações**.
-4. Os resultados aparecem **na própria janela**: cartões de estatísticas no topo,
-   gráficos na aba **Gráficos**, a **rede interativa** na aba **Rede interativa**
-   e a tabela completa na aba **Referências**. O relatório HTML também é salvo
-   em disco, mas **nenhum navegador é aberto**.
-5. Os **filtros ficam na barra lateral esquerda**, acima do botão de gerar —
-   assim a área de visualização dos gráficos é ampliada. A barra lateral é
-   rolável, para não cortar controles em janelas baixas.
-6. Use o botão **Modo escuro / Modo claro** no canto superior direito para alternar o tema.
+### Windows
+```powershell
+git clone https://github.com/moisescostapinto/scholar-viz.git
+cd scholar-viz
+py -m venv venv
+venv\Scripts\activate
+pip install -r requirements.txt
+python app.py
+```
+
+## Como usar
+
+1. Expanda **`1. Fonte de dados`** (já aberto ao iniciar) e clique em **Selecionar…** ou **+ Mesclar** para importar arquivos `.bib`, `.ris`, `.csv`, `.txt`, `.xlsx` ou `.xls`.
+2. (Opcional) Use **Deduplicar** para mesclar registros repetidos ou **Enriquecer ↗** para completar metadados nas fontes selecionadas (OpenAlex e CrossRef vêm sempre pré-marcados).
+3. Clique em **Gerar visualizações** e navegue entre **Gráficos**, **Citações**, **Análise Avançada**, **Rede interativa** e **Referências**.
+4. Clique na seta à direita de **`2. Saída e exportações`** para salvar HTML, PNGs, PDF multipágina, citações (ABNT, APA, Chicago, IEEE) ou o recorte limpo.
+5. Clique na seta à direita de **`3. Filtros`** para filtrar por título, autor, instituição, termo, faixa de anos, citações mínimas, veículo, tipo, idioma ou triagem.
+6. Para gerar análises contextuais por IA abaixo de cada gráfico, configure sua chave em **`Ferramentas > Configurar IA (API key)…`**.
 
 ### Menu superior
+- **Arquivo:** Nova janela (`Ctrl+N`), Abrir/Salvar projeto `.sviz` (`Ctrl+O` / `Ctrl+S`), Adicionar/mesclar arquivos, Exportar recorte, Exportar relatório PDF e Sair.
+- **Ferramentas:** Configurar IA (API key), Analisar todos os gráficos com IA, Detectar e mesclar duplicatas, Enriquecer metadados online e Abrir relatório HTML interativo.
+- **Ajuda:** Manual, Atualização e Sobre (com link direto para o repositório).
 
-- **Arquivo > Nova aba** (ou `Ctrl+N`): abre uma nova janela para uma nova análise
-- **Arquivo > Sair**: encerra o aplicativo
-- **Ajuda > Manual**: abre o manual (README) no GitHub
-- **Ajuda > Sobre**: versão, contribuidor e licença (MIT)
-
-A **barra lateral esquerda** é rolável: use a barra de rolagem ou a roda do
-mouse sobre qualquer item dela para alcanzar todos os controles em janelas baixas.
-
-### Linha de comando
+## Linha de comando (CLI)
 
 ```bash
 python cli.py exemplos/exemplo.bib
-# ou definindo a saída:
-python cli.py exemplos/exemplo.csv -o relatorio.html
-# ou exportando também os gráficos em PNG individual:
-python cli.py exemplos/exemplo.csv --png-dir graficos/
+python cli.py exemplos/exemplo.csv -o relatorio.html --png-dir graficos/
+python cli.py biblioteca.csv --autor "silva" --citacao abnt --saida-citacoes referencias_abnt.txt
 ```
-
-## Exportar referências formatadas
-
-O botão **Exportar citações (ABNT, APA…)** na interface abre um diálogo com
-pré-visualização e permite salvar a lista em **ABNT**, **APA**, **Chicago** ou
-**IEEE** (arquivo `.txt`, ordenado pelo sobrenome do primeiro autor; no IEEE as
-referências são numeradas).
-
-No CLI, a exportação combina com os filtros:
-
-```bash
-python cli.py biblioteca.csv --citacao abnt --saida-citacoes referencias_abnt.txt
-python cli.py biblioteca.bib --autor "silva" --citacao apa
-```
-
-## Gerando executáveis (PyInstaller)
-
-O script `build.py` gera **dois executáveis** na pasta `dist/`:
-
-| Executável | Descrição |
-|---|---|
-| `ScholarViz` / `ScholarViz.exe` | Interface gráfica (duplo clique abre a janela) |
-| `scholar-viz-cli` / `scholar-viz-cli.exe` | Versão de linha de comando |
-
-> **O build deve ser feito no sistema operacional de destino**: o PyInstaller não
-> compila entre plataformas. Ou seja, gere o `.exe` no Windows e o binário Linux no Linux.
-
-### Windows
-
-```powershell
-pip install -r requirements.txt -r requirements-build.txt
-python build.py
-```
-
-### Linux
-
-```bash
-pip install -r requirements.txt -r requirements-build.txt
-python build.py
-```
-
-O executável gráfico também aceita argumentos de linha de comando (nesse modo
-equivale ao `scholar-viz-cli`):
-
-```bash
-./dist/ScholarViz/ScholarViz exemplos/exemplo.csv -o relatorio.html --png-dir graficos/
-```
-
-## Gerando o pacote .deb (Ubuntu/Debian)
-
-```bash
-bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_2.0.0_all.deb
-```
-
-O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
-declara as demais dependências via apt. Para instalar no próprio Ubuntu:
-
-```bash
-sudo apt install ./dist-deb/scholar-viz_2.0.0_all.deb
-```
-
-## Filtros por categoria
-
-A barra de filtros na **barra lateral esquerda** (acima do botão de gerar)
-permite refinar a visualização **em tempo real** (cartões, gráficos, rede e
-tabela são atualizados): trecho de **título**, **autor**, **instituição**,
-**ano** (lista suspensa) e **veículo** periódico/evento. A busca ignora
-maiúsculas e acentos ("joao" encontra "João"). O botão **Limpar** remove todos
-os filtros. Os filtros da janela afetam apenas a visualização; os artefatos
-HTML/PNG são gerados com a biblioteca completa.
-
-No CLI, os mesmos filtros estão disponíveis como opções (nesse caso os
-artefatos gerados já consideram o subconjunto filtrado):
-
-```bash
-python cli.py biblioteca.csv --autor "maria" --ano 2022
-python cli.py biblioteca.bib --instituicao "universidade de são paulo" --png-dir graficos/
-```
-
-## Builds automáticos para Linux, Windows e macOS
-
-O workflow **`.github/workflows/release.yml`** compila os executáveis com
-PyInstaller **no sistema operacional de cada plataforma** (o PyInstaller não
-compila entre sistemas) e publica um **release no GitHub** com os binários.
-
-Para gerar uma nova versão:
-
-1. Envie o código atualizado para a branch `main`.
-2. No GitHub, vá na aba **Actions** → **Build executáveis (Linux, Windows, macOS)**
-   → **Run workflow**, informando a versão (ex.: `1.4.0`). Alternativa: crie e
-   envie a tag da versão (`git tag v1.4.0 && git push origin v1.4.0`).
-3. Ao final, o **release** é criado automaticamente com os binários das três
-   plataformas anexados.
 
 ## Formatos aceitos
 
 | Formato | Extensão | Observações |
 |---|---|---|
-| BibTeX | `.bib` | Campos usados: `title`, `author`, `year`, `journal`/`booktitle`, `institution`/`organization`/`school`, `keywords` |
-| RIS | `.ris` | Campos usados: `TI`, `AU`, `PY`, `JO`/`T2`, `KW` |
-| CSV | `.csv` | Colunas reconhecidas: título, autores, ano, local/publicação, **instituição**, citações |
-| Texto | `.txt` | Uma referência por linha: `Título \| Autores \| Ano \| Local \| Instituição \| Citações` (somente o título é obrigatório; autores separados por `;`) |
-| Excel | `.xlsx`, `.xls` | Primeira planilha; mesmo reconhecimento de colunas do CSV |
+| BibTeX | `.bib` | Google Acadêmico, Zotero, Mendeley |
+| RIS | `.ris` | Zotero, Mendeley, EndNote |
+| CSV | `.csv` | Detecta colunas em português e inglês (inclui `country`/`país` quando presente) |
+| Excel | `.xlsx`, `.xls` | Primeira planilha; mesmo mapeamento do CSV |
+| Texto | `.txt` | `Título | Autores | Ano | Local | Instituição | Citações` |
+| Projeto | `.sviz` | Sessão salva com filtros, triagem, notas, tema e análises de IA |
 
-No CSV/Excel, os nomes das colunas são detectados automaticamente (inclusive em
-português: `Título`, `Autores`, `Ano`, `Local`, `Citações`).
+## Gerando instaladores localmente
 
-**Zotero e Mendeley:** as exportações **BibTeX, RIS e CSV** desses gerenciadores
-são suportadas diretamente — o parser reconhece as colunas típicas delas
-(ex.: `Publication Title` e `Date` do Zotero; `Source` e `Citation Count` do
-Mendeley). Exemplos prontos estão em `exemplos/zotero_exemplo.csv` e
-`exemplos/mendeley_exemplo.csv`.
-
-## Exemplos
-
-A pasta `exemplos/` contém bibliotecas de teste nos formatos suportados:
-`.bib`, `.csv`, `.ris` e `.txt`, além de exportações de exemplo do
-Zotero (`zotero_exemplo.csv`) e do Mendeley (`mendeley_exemplo.csv`).
-
+### PyInstaller (Linux, Windows ou macOS)
 ```bash
-python cli.py exemplos/exemplo.bib -o /tmp/relatorio.html
+pip install -r requirements.txt -r requirements-build.txt
+python build.py
 ```
 
-## Estrutura do projeto
+### Pacote `.deb` (Ubuntu/Debian)
+```bash
+bash packaging/build-deb.sh
+# gera dist-deb/scholar-viz_2.1.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_2.1.0_all.deb
+```
 
-```
-scholar-viz/
-├── app.py               # Interface gráfica (Tkinter)
-├── cli.py               # Interface de linha de comando
-├── build.py             # Build dos executáveis com PyInstaller
-├── packaging/
-│   └── build-deb.sh     # Build do pacote .deb para Ubuntu/Debian
-├── scholar_viz/
-│   ├── models.py        # Modelo de dados (Reference)
-│   ├── parsers.py       # Parsers BibTeX, RIS e CSV
-│   ├── filters.py       # Filtros por categoria (título, autor, instituição, ano, veículo)
-│   ├── citations.py     # Formatação de referências (ABNT, APA, Chicago, IEEE)
-│   ├── network_view.py  # Rede de coautoria interativa (hover, clique para expandir)
-│   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
-│   ├── report.py        # Geração do relatório HTML
-│   └── gui.py           # Interface gráfica moderna (resultados na janela)
-├── exemplos/            # Bibliotecas de teste (.bib, .csv, .ris)
-├── requirements.txt
-├── requirements-build.txt  # Dependências apenas de build (PyInstaller)
-└── LICENSE                 # Licença MIT
-```
+### Releases automáticos (GitHub Actions)
+O workflow `.github/workflows/release.yml` compila e publica automaticamente os instaladores de Linux (`.deb` e `.tar.gz`), Windows (`.exe` Inno Setup e `.zip`) e macOS (`.dmg` e `.zip`) ao enviar uma tag `v*` (ex.: `git tag -a v2.1.0 -m "Scholar Viz v2.1.0" && git push origin v2.1.0`) ou ao acionar **Actions > Run workflow**.
 
 ## Licença
 
-MIT
+MIT. Consulte [LICENSE](LICENSE).
