@@ -18,7 +18,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="1.7.0"
+VERSION="$(python3 -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('scholar_viz/__init__.py', encoding='utf-8').read()).group(1))")"
 STAGING="build-deb/scholar-viz"
 OUT_DIR="dist-deb"
 DEB="$OUT_DIR/scholar-viz_${VERSION}_all.deb"

@@ -45,6 +45,13 @@ def build():
             # (fonte DroidSansMono) vão para o executável
             "--collect-all", "matplotlib",
             "--collect-all", "wordcloud",
+            "--hidden-import", "openpyxl",
+            "--hidden-import", "xlrd",
+            "--hidden-import", "matplotlib.backends.backend_pdf",
+            "--hidden-import", "tkinter",
+            "--hidden-import", "tkinter.ttk",
+            "--hidden-import", "tkinter.filedialog",
+            "--hidden-import", "tkinter.messagebox",
         ]
         if os.path.isdir("assets"):
             cmd.extend(["--add-data", f"assets{os.pathsep}assets"])

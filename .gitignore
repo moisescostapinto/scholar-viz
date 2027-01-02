@@ -9,6 +9,7 @@ dist/
 *.spec
 build-deb/
 dist-deb/
+release-assets/
 *.deb
 
 # Exemplo binário gerado localmente (não versionado)

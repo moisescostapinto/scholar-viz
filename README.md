@@ -82,8 +82,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.7.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.7.0_all.deb
+# Baixe o arquivo scholar-viz_2.0.0_all.deb e instale:
+sudo apt install ./scholar-viz_2.0.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -184,14 +184,14 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.7.0_all.deb
+# gera dist-deb/scholar-viz_2.0.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.7.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_2.0.0_all.deb
 ```
 
 ## Filtros por categoria
