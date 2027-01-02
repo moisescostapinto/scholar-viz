@@ -6,8 +6,8 @@ suficientes). A partir das figuras geramos:
 - arquivos PNG individuais (export_charts_png)
 - cópias para exibição dentro da janela do aplicativo
 
-Suporta temas claro e escuro (set_dark_mode) — todos os elementos visuais
-seguem a paleta ativa no momento da geração.
+Suporta temas claro e escuro (set_dark_mode): todos os elementos visuais
+seguem a paleta oficial da identidade Scholar Viz ativa no momento da geração.
 """
 import base64
 import io
@@ -27,26 +27,61 @@ from .models import Reference
 
 STOPWORDS = set("""
 a o e ou de da do das dos em um uma uns umas para por com sem sob sobre entre como mais
-mas também sendo são foi são esta estes essas esses ese esa aos às ao à pels pelas.num
+mas também sendo são foi esta estes essas esses ese esa aos às ao à pels pelas.num
 the a an and or of in on for with to from by at as is are was were be been being that
 this these those it its into not no than then so such
 """.split())
 
 # -------------------------------------------------------------------- temas
+# Tokens oficiais: assets/brand/tokens-identidade-scholar-viz.json
 TEMAS = {
     "claro": {
-        "card": "#ffffff", "painel": "#f1f5f9", "texto": "#0f172a",
-        "texto_suave": "#64748b", "primaria": "#2563eb", "primaria_escuro": "#1d4ed8",
-        "secundaria": "#7c3aed", "verde": "#059669", "grade": "#e2e8f0",
-        "arestas": "#475569", "borda_no": "#ffffff",
-        "nuvem_fundo": "white", "nuvem_cores": ["#2563eb", "#7c3aed", "#059669"],
+        "card": "#FFFFFF",
+        "painel": "#F4F6FA",
+        "texto": "#0F172A",
+        "texto_suave": "#475569",
+        "primaria": "#1D4ED8",
+        "primaria_escuro": "#1E40AF",
+        "secundaria": "#5B46E8",
+        "destaque": "#0EA5E9",
+        "amber": "#D97706",
+        "teal": "#0D9488",
+        "verde": "#0D9488",
+        "grade": "#DCE3EE",
+        "arestas": "#64748B",
+        "borda_no": "#FFFFFF",
+        "anel_foco": "#93C5FD",
+        "anel_amber": "#FCD34D",
+        "cabecalho_inicio": "#1D4ED8",
+        "cabecalho_meio": "#3B47E0",
+        "cabecalho_fim": "#5B46E8",
+        "serie": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706", "#64748B"],
+        "nuvem_fundo": "#FFFFFF",
+        "nuvem_cores": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706"],
     },
     "escuro": {
-        "card": "#1e293b", "painel": "#0f172a", "texto": "#e2e8f0",
-        "texto_suave": "#94a3b8", "primaria": "#3b82f6", "primaria_escuro": "#2563eb",
-        "secundaria": "#a78bfa", "verde": "#34d399", "grade": "#334155",
-        "arestas": "#cbd5e1", "borda_no": "#0f172a",
-        "nuvem_fundo": "#1e293b", "nuvem_cores": ["#60a5fa", "#a78bfa", "#34d399"],
+        "card": "#131D31",
+        "painel": "#0B1221",
+        "texto": "#F1F5F9",
+        "texto_suave": "#94A3B8",
+        "primaria": "#3B82F6",
+        "primaria_escuro": "#1D4ED8",
+        "secundaria": "#818CF8",
+        "destaque": "#38BDF8",
+        "amber": "#F59E0B",
+        "teal": "#14B8A6",
+        "verde": "#14B8A6",
+        "grade": "#24324D",
+        "arestas": "#64748B",
+        "borda_no": "#0B1221",
+        "anel_foco": "#60A5FA",
+        "anel_amber": "#F59E0B",
+        "cabecalho_inicio": "#1D4ED8",
+        "cabecalho_meio": "#3B47E0",
+        "cabecalho_fim": "#5B46E8",
+        "serie": ["#3B82F6", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B", "#94A3B8"],
+        "nuvem_fundo": "#131D31",
+        "nuvem_cores": ["#60A5FA", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B"],
     },
 }
 
@@ -76,34 +111,47 @@ def _novo_fig(figsize):
     return fig, ax
 
 
-def _estilizar_ax(ax, titulo, xlabel=None, ylabel=None):
-    ax.set_title(titulo, fontsize=13, fontweight="bold", color=cor("texto"))
+def _estilizar_ax(ax, titulo, xlabel=None, ylabel=None, grid_axis=None):
+    ax.set_title(titulo, fontsize=13, fontweight="bold", color=cor("texto"), pad=12)
     if xlabel:
-        ax.set_xlabel(xlabel, color=cor("texto_suave"))
+        ax.set_xlabel(xlabel, color=cor("texto_suave"), fontsize=9.5)
     if ylabel:
-        ax.set_ylabel(ylabel, color=cor("texto_suave"))
-    ax.tick_params(colors=cor("texto_suave"))
+        ax.set_ylabel(ylabel, color=cor("texto_suave"), fontsize=9.5)
+    ax.tick_params(colors=cor("texto_suave"), labelsize=9)
     for spine in ax.spines.values():
         spine.set_color(cor("grade"))
     ax.spines[["top", "right"]].set_visible(False)
+    if grid_axis:
+        ax.grid(axis=grid_axis, linestyle="--", linewidth=0.7,
+                alpha=0.65, color=cor("grade"))
+        ax.set_axisbelow(True)
 
 
 def _fig_to_base64(fig) -> str:
     buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", dpi=110, bbox_inches="tight",
+    fig.savefig(buffer, format="png", dpi=120, bbox_inches="tight",
                 facecolor=fig.get_facecolor())
     plt.close(fig)
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _barh(names: list, values: list, title: str, color=None):
-    color = color or cor("primaria")
-    fig, ax = _novo_fig((8, max(2.5, 0.42 * len(names) + 1)))
-    bars = ax.barh(names[::-1], values[::-1], color=color)
+def _barh(names: list, values: list, title: str, color=None, highlight_top: bool = False):
+    serie = cor("serie")
+    if color is None:
+        cores = [cor("primaria")] * len(names)
+    elif isinstance(color, list):
+        cores = color
+    else:
+        cores = [color] * len(names)
+    if highlight_top and cores:
+        # O item líder (index 0 antes do reverse) recebe o destaque âmbar
+        cores = [cor("amber")] + [c for c in cores[1:]]
+    fig, ax = _novo_fig((8.2, max(2.6, 0.44 * len(names) + 1.0)))
+    bars = ax.barh(names[::-1], values[::-1], color=cores[::-1], height=0.66)
     if any(values):
-        ax.bar_label(bars, padding=3, fontsize=9, color=cor("texto"))
+        ax.bar_label(bars, padding=4, fontsize=9, fontweight="bold", color=cor("texto"))
     ax.margins(x=0.18)  # espaço para o rótulo no final de cada barra
-    _estilizar_ax(ax, title, xlabel="Quantidade")
+    _estilizar_ax(ax, title, xlabel="Quantidade", grid_axis="x")
     return fig
 
 
@@ -128,19 +176,22 @@ def chart_publications_per_year(refs: list):
         return None
     ordered = sorted(Counter(years).items())
     n = len(ordered)
-    # Largura cresce com o número de anos; rótulos rotacionados evitam sobreposição
-    fig, ax = _novo_fig((max(8, 0.6 * n + 2), 4))
+    vals = [c for _, c in ordered]
+    pico = max(vals) if vals else 0
+    cores = [cor("amber") if (c == pico and n > 1) else cor("primaria") for c in vals]
+    fig, ax = _novo_fig((max(8.2, 0.62 * n + 2), 4.1))
     x = list(range(n))
-    bars = ax.bar(x, [c for _, c in ordered], color=cor("primaria"))
-    ax.bar_label(bars, padding=2, fontsize=9, color=cor("texto"))
-    ax.margins(y=0.18)  # espaço para o total no topo de cada barra
+    bars = ax.bar(x, vals, color=cores, width=0.66)
+    ax.bar_label(bars, padding=3, fontsize=9, fontweight="bold", color=cor("texto"))
+    ax.margins(y=0.18)
     ax.set_xticks(x)
     labels = [str(y) for y, _ in ordered]
     if n > 6:
         ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=9)
     else:
         ax.set_xticklabels(labels)
-    _estilizar_ax(ax, "Publicações por ano", ylabel="Nº de publicações")
+    _estilizar_ax(ax, "Publicações por ano", ylabel="Nº de publicações", grid_axis="y")
+    ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
     return fig
 
 
@@ -149,7 +200,8 @@ def chart_top_authors(refs: list, n: int = 10):
     if not counts:
         return None
     top = counts.most_common(n)
-    return _barh([a for a, _ in top], [c for _, c in top], f"Top {n} autores")
+    return _barh([a for a, _ in top], [c for _, c in top], f"Top {n} autores",
+                 color=cor("primaria"), highlight_top=False)
 
 
 def chart_keywords(refs: list, n: int = 15):
@@ -157,7 +209,7 @@ def chart_keywords(refs: list, n: int = 15):
     top = counts.most_common(n) or [("sem dados", 0)]
     return _barh([t for t, _ in top], [c for _, c in top],
                  "Termos frequentes" + ("" if has_keywords else " (extraídos dos títulos)"),
-                 cor("secundaria"))
+                 color=cor("secundaria"))
 
 
 def chart_nuvem_palavras(refs: list):
@@ -182,7 +234,7 @@ def chart_nuvem_palavras(refs: list):
     ax.imshow(wc, interpolation="bilinear")
     ax.axis("off")
     ax.set_title("Nuvem de palavras" + ("" if has_keywords else " (extraída dos títulos)"),
-                 fontsize=13, fontweight="bold", color=cor("texto"))
+                 fontsize=13, fontweight="bold", color=cor("texto"), pad=10)
     return fig
 
 
@@ -191,8 +243,11 @@ def chart_top_venues(refs: list, n: int = 10):
     if not counts:
         return None
     top = counts.most_common(n)
+    serie = cor("serie")
+    cores = [serie[i % len(serie)] for i in range(len(top))]
     return _barh([v for v, _ in top], [c for _, c in top],
-                 f"Periódicos e eventos ({'top ' + str(n) if len(top) > n else 'todos'})")
+                 f"Periódicos e eventos ({'top ' + str(n) if len(top) > n else 'todos'})",
+                 color=cores)
 
 
 def chart_top_cited(refs: list, n: int = 10):
@@ -202,16 +257,16 @@ def chart_top_cited(refs: list, n: int = 10):
     cited.sort(reverse=True)
     top = cited[:n]
     labels = [(t[:45] + "…") if len(t) > 45 else t for _, t in top]
-    return _barh(labels, [c for c, _ in top], "Mais citadas", cor("verde"))
+    return _barh(labels, [c for c, _ in top], "Mais citadas",
+                 color=cor("destaque"), highlight_top=True)
 
 
 def chart_coauthorship_network(refs: list, max_authors: int = 15):
-    """Rede de coautoria com nós proporcionais às citações e arestas visíveis.
+    """Rede de coautoria com hierarquia cromática oficial do Scholar Viz.
 
-    - tamanho do nó ∝ total de citações dos trabalhos do autor
-      (ou nº de publicações, quando não há dado de citações)
-    - espessura da aresta ∝ nº de trabalhos em coautoria
-    - layout espaçado e cores do tema para as linhas ficarem visíveis
+    - autor de maior impacto (mais citações ou maior produção) em âmbar
+    - demais nós na sequência cobalto/ciano/índigo/teal
+    - espessura da aresta proporcional às colaborações
     """
     counts = Counter(a for r in refs for a in r.authors)
     if len(counts) < 2:
@@ -241,34 +296,53 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
 
     pos = nx.spring_layout(graph, seed=42, k=0.9, iterations=200)
 
+    metrica = cit_autor if cit_autor else counts
+    destaque_autor = max(graph.nodes, key=lambda n: metrica[n])
+    serie_base = [cor("primaria"), cor("destaque"), cor("secundaria"), cor("teal")]
+
     if cit_autor:
         max_cit = max(cit_autor.values()) or 1
-        sizes = [700 + 2300 * (cit_autor[n] / max_cit) for n in graph.nodes]
-        legenda = "tamanho do nó ∝ citações"
+        sizes = [720 + 2300 * (cit_autor[n] / max_cit) for n in graph.nodes]
+        legenda = "tamanho do nó proporcional a citações"
     else:
-        sizes = [600 + 350 * counts[n] for n in graph.nodes]
-        legenda = "tamanho do nó ∝ nº de publicações"
-    larguras = [2.0 + 1.6 * graph[u][v]["weight"] for u, v in graph.edges]
+        sizes = [620 + 360 * counts[n] for n in graph.nodes]
+        legenda = "tamanho do nó proporcional a publicações"
+
+    node_colors = [
+        cor("amber") if n == destaque_autor else serie_base[idx % len(serie_base)]
+        for idx, n in enumerate(graph.nodes)
+    ]
+    larguras = [2.0 + 1.5 * graph[u][v]["weight"] for u, v in graph.edges]
 
     fig, ax = _novo_fig((9, 6.5))
-    # Arestas primeiro, espessas e em cor contrastante — visíveis atrás dos nós
     nx.draw_networkx_edges(graph, pos, ax=ax, edge_color=cor("arestas"),
-                           width=larguras, alpha=0.9)
+                           width=larguras, alpha=0.6)
+    # Anel sutil ao redor do autor destaque (ecoa o vértice âmbar da marca)
+    nx.draw_networkx_nodes(
+        graph, pos, nodelist=[destaque_autor], ax=ax,
+        node_size=[sizes[list(graph.nodes).index(destaque_autor)] * 1.42],
+        node_color="none", edgecolors=cor("anel_amber"), linewidths=2.6, alpha=0.65,
+    )
     nx.draw_networkx_nodes(graph, pos, ax=ax, node_size=sizes,
-                           node_color=cor("primaria"), edgecolors=cor("borda_no"),
+                           node_color=node_colors, edgecolors=cor("borda_no"),
                            linewidths=1.8)
-    labels = {a: a.split()[-1] for a in graph.nodes}  # sobrenome no grafo
-    nx.draw_networkx_labels(graph, pos, labels, font_size=9, font_color="white",
-                            font_weight="bold", ax=ax)
-    ax.set_title(f"Rede de coautoria — {legenda} · espessura ∝ colaborações",
-                 fontsize=12, fontweight="bold", color=cor("texto"))
+    for idx, author in enumerate(graph.nodes):
+        label = author.split()[-1]
+        if len(label) > 12:
+            label = label[:11] + "…"
+        px, py = pos[author]
+        cor_lbl = "#0F172A" if (author == destaque_autor and dark_mode_ativo()) else "#FFFFFF"
+        fsize = 7.5 if len(label) > 7 else 8.5
+        ax.text(px, py, label, fontsize=fsize, fontweight="bold",
+                color=cor_lbl, ha="center", va="center", zorder=5)
+
+    ax.set_title(f"Rede de coautoria ({legenda} · âmbar = maior impacto)",
+                 fontsize=12, fontweight="bold", color=cor("texto"), pad=10)
     ax.axis("off")
-    # Define os limites a partir das posições: sem isso os nós podem ficar
-    # fora da área visível (as arestas eram desenhadas, os nós não).
     xs = [p[0] for p in pos.values()]
     ys = [p[1] for p in pos.values()]
-    mx = (max(xs) - min(xs)) * 0.18 + 0.15
-    my = (max(ys) - min(ys)) * 0.18 + 0.15
+    mx = (max(xs) - min(xs)) * 0.2 + 0.16
+    my = (max(ys) - min(ys)) * 0.2 + 0.16
     ax.set_xlim(min(xs) - mx, max(xs) + mx)
     ax.set_ylim(min(ys) - my, max(ys) + my)
     return fig

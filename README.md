@@ -1,4 +1,12 @@
-# Scholar Viz — Versão Beta
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/readme-banner-escuro.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/readme-banner-claro.png">
+    <img alt="Scholar Viz: visualização bibliográfica offline" src="assets/brand/readme-banner-claro.png" width="100%">
+  </picture>
+</p>
+
+# Scholar Viz: Versão Beta
 
 Aplicativo de desktop (Windows, Linux e macOS) que gera **relatórios com visualizações** a partir de bibliotecas de referências exportadas **manualmente** do Google Acadêmico, **Zotero** ou **Mendeley**.
 
@@ -30,8 +38,8 @@ exibe tudo dentro da própria janela**, sem depender do navegador:
 - 📋 **Tabela completa** com todas as referências
 - 🖼️ **Exportação dos gráficos em PNG individual** (na interface gráfica ou via `--png-dir` no CLI)
 - ⬇️ **Botão "Baixar gráfico"** no canto superior direito de cada gráfico (PNG em alta resolução)
-- 🔢 **Total de cada variável exhibido no final de cada barra** dos gráficos
-- 🕸️ **Aba "Rede interativa"**: nós visíveis proporcionais às citações, **hover** com nome completo e afilhiação do autor e **clique para expandir/recolher** os clusters de colaboração
+- 🔢 **Total de cada variável exibido no final de cada barra** dos gráficos
+- 🕸️ **Aba "Rede interativa"**: nós visíveis proporcionais às citações, **hover** com nome completo e afiliação do autor e **clique para expandir/recolher** os clusters de colaboração
 - ☁️ **Nuvem de palavras** entre os gráficos (das keywords ou dos títulos)
 - 🌗 **Tema claro e escuro** — alterne pelo botão no canto superior direito da janela
 - 🔢 **Versão Beta** identificada no título da janela

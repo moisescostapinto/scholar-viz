@@ -9,7 +9,7 @@
 #   /usr/lib/scholar-viz/                     → código-fonte da aplicação
 #   /usr/lib/scholar-viz/vendor/              → bibtexparser e rispy embutidas
 #   /usr/share/applications/scholar-viz.desktop → entrada no menu de aplicativos
-#   /usr/share/icons/.../scholar-viz.png      → ícone
+#   /usr/share/icons/hicolor/.../scholar-viz.* → ícones oficiais (PNG 16..512 + SVG)
 #
 # Dependências via apt (declaradas no control): python3>=3.10, python3-tk,
 # python3-matplotlib, python3-networkx.
@@ -29,13 +29,16 @@ mkdir -p "$STAGING/DEBIAN" \
          "$STAGING/usr/bin" \
          "$STAGING/usr/lib/scholar-viz" \
          "$STAGING/usr/share/applications" \
-         "$STAGING/usr/share/icons/hicolor/256x256/apps" \
+         "$STAGING/usr/share/icons/hicolor/scalable/apps" \
          "$STAGING/usr/share/doc/scholar-viz" \
          "$OUT_DIR"
 
-# 1. Código da aplicação
+# 1. Código da aplicação e ativos visuais
 cp app.py cli.py "$STAGING/usr/lib/scholar-viz/"
 cp -r scholar_viz "$STAGING/usr/lib/scholar-viz/"
+if [ -d assets ]; then
+    cp -r assets "$STAGING/usr/lib/scholar-viz/"
+fi
 find "$STAGING/usr/lib/scholar-viz" -name __pycache__ -type d -exec rm -rf {} + 2>/dev/null || true
 
 # 2. Bibliotecas puras em Python embutidas (evita depender de pacotes do distro)
@@ -73,28 +76,13 @@ Categories=Science;Education;Utility;
 Keywords=academic;references;bibliography;visualization;
 EOF
 
-# 5. Ícone (256x256, gerado com matplotlib)
-python3 - "$STAGING/usr/share/icons/hicolor/256x256/apps/scholar-viz.png" <<'EOF'
-import sys
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import FancyBboxPatch, Rectangle
-
-path = sys.argv[1]
-fig = plt.figure(figsize=(2.56, 2.56), dpi=100)
-ax = fig.add_axes([0, 0, 1, 1])
-ax.set_xlim(0, 1)
-ax.set_ylim(0, 1)
-ax.axis("off")
-ax.add_patch(FancyBboxPatch((0.02, 0.02), 0.96, 0.96,
-                            boxstyle="round,pad=0.02,rounding_size=0.18",
-                            fc="#2563eb", ec="none"))
-for x, h in [(0.18, 0.30), (0.38, 0.52), (0.58, 0.72), (0.78, 0.44)]:
-    ax.add_patch(Rectangle((x, 0.22), 0.12, h, fc="white"))
-fig.savefig(path, dpi=100)
-print(">>> Ícone gerado:", path)
-EOF
+# 5. Ícones oficiais (SVG escalável + PNGs hicolor 16x16 a 512x512)
+cp assets/icons/scholar-viz.svg "$STAGING/usr/share/icons/hicolor/scalable/apps/scholar-viz.svg"
+for sz in 16x16 24x24 32x32 48x48 64x64 128x128 256x256 512x512; do
+    mkdir -p "$STAGING/usr/share/icons/hicolor/${sz}/apps"
+    cp "assets/icons/${sz}/scholar-viz.png" "$STAGING/usr/share/icons/hicolor/${sz}/apps/scholar-viz.png"
+done
+echo ">>> Ícones oficiais copiados (scalable SVG + 16x16..512x512 PNG)"
 
 # 6. Documentação, licença e exemplos (sem artefatos gerados nos testes)
 cp README.md LICENSE "$STAGING/usr/share/doc/scholar-viz/"

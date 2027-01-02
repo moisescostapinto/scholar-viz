@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="Scholar Viz">
+  <defs>
+    <linearGradient id="svBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="56%" stop-color="#3B47E0"/>
+      <stop offset="100%" stop-color="#5B46E8"/>
+    </linearGradient>
+    <radialGradient id="svGlow" cx="50%" cy="22%" r="60%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#svBg)"/><rect x="2" y="2" width="96" height="96" rx="22" fill="url(#svGlow)"/><rect x="2.5" y="2.5" width="95" height="95" rx="21.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="1"/>
+  <g transform="translate(50 50) scale(0.84) translate(-50 -50)">
+    
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 16 55.5 C 16 52.8 18.1 51.3 20.6 52.3 L 47.4 63.8 C 48.2 64.2 48.6 64.9 48.6 65.8 L 48.6 77.2 C 48.6 79.3 46.5 80.5 44.6 79.6 L 19.6 68.4 C 17.4 67.4 16 65.2 16 62.8 Z" fill="#FFFFFF"/>
+    <path d="M 84 55.5 C 84 52.8 81.9 51.3 79.4 52.3 L 52.6 63.8 C 51.8 64.2 51.4 64.9 51.4 65.8 L 51.4 77.2 C 51.4 79.3 53.5 80.5 55.4 79.6 L 80.4 68.4 C 82.6 67.4 84 65.2 84 62.8 Z" fill="#E0E7FF"/>
+    <line x1="29" y1="36.5" x2="50" y2="23.5" stroke="#E0E7FF" stroke-width="3.8" opacity="0.88"/>
+    <line x1="71" y1="36.5" x2="50" y2="23.5" stroke="#E0E7FF" stroke-width="3.8" opacity="0.88"/>
+    <line x1="29" y1="36.5" x2="50" y2="49.5" stroke="#E0E7FF" stroke-width="3.8" opacity="0.88"/>
+    <line x1="71" y1="36.5" x2="50" y2="49.5" stroke="#E0E7FF" stroke-width="3.8" opacity="0.88"/>
+    <line x1="50" y1="23.5" x2="50" y2="49.5" stroke="#E0E7FF" stroke-width="2.964" opacity="0.748"/>
+    <circle cx="50" cy="23.5" r="11.2" fill="none" stroke="#FCD34D" stroke-width="2.2" opacity="0.45"/>
+    <circle cx="29" cy="36.5" r="6.2" fill="#38BDF8"/>
+    <circle cx="71" cy="36.5" r="6.2" fill="#C4B5FD"/>
+    <circle cx="50" cy="49.5" r="5.6" fill="#FFFFFF"/>
+    <circle cx="50" cy="23.5" r="7.4" fill="#FBBF24"/>
+  </g>
+  </g>
+</svg>

@@ -1,16 +1,17 @@
-"""Gera os executáveis do Scholar Viz com PyInstaller (Linux e Windows).
+"""Gera os executáveis do Scholar Viz com PyInstaller (Linux, Windows e macOS).
 
 Uso:  python build.py
 Saída: pasta dist/ com
-  - ScholarViz(.exe)        → interface gráfica (duplo clique abre a janela)
-  - scholar-viz-cli(.exe)   → versão de linha de comando (console)
+  - ScholarViz(.exe)        -> interface gráfica (duplo clique abre a janela)
+  - scholar-viz-cli(.exe)   -> versão de linha de comando (console)
 
 Observações:
-- O executável-graphico também aceita argumentos de linha de comando e nesse
+- O executável gráfico também aceita argumentos de linha de comando e nesse
   modo equivale ao scholar-viz-cli.
 - No Windows, o build DEVE ser feito no Windows (o PyInstaller não compila
   entre sistemas operacionais). No Linux, rode este script no Linux.
 """
+import os
 import subprocess
 import sys
 
@@ -21,7 +22,19 @@ APPS = [
 ]
 
 
+def _icone_plataforma():
+    if sys.platform == "win32":
+        cand = os.path.join("assets", "icons", "scholar-viz.ico")
+        return cand if os.path.exists(cand) else None
+    if sys.platform == "darwin":
+        cand = os.path.join("assets", "icons", "scholar-viz.icns")
+        return cand if os.path.exists(cand) else None
+    cand = os.path.join("assets", "icons", "scholar-viz.png")
+    return cand if os.path.exists(cand) else None
+
+
 def build():
+    icone = _icone_plataforma()
     for entry, name, windowed in APPS:
         cmd = [
             sys.executable, "-m", "PyInstaller",
@@ -33,8 +46,12 @@ def build():
             "--collect-all", "matplotlib",
             "--collect-all", "wordcloud",
         ]
+        if os.path.isdir("assets"):
+            cmd.extend(["--add-data", f"assets{os.pathsep}assets"])
         if windowed:
             cmd.append("--windowed")  # sem janela de console (Windows)
+            if icone:
+                cmd.extend(["--icon", icone])
         cmd.append(entry)
         print(">>>", " ".join(cmd), flush=True)
         subprocess.run(cmd, check=True)
