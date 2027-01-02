@@ -1,5 +1,14 @@
 """Modelo de dados de uma referência bibliográfica."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
+
+
+TRIAGE_OPTIONS = ("", "incluir", "talvez", "excluir")
+TRIAGE_LABELS = {
+    "": "Sem triagem",
+    "incluir": "Incluir",
+    "talvez": "Talvez",
+    "excluir": "Excluir",
+}
 
 
 @dataclass
@@ -11,3 +20,24 @@ class Reference:
     institution: str = ""                          # instituição do autor (quando presente)
     citations: int | None = None
     keywords: list = field(default_factory=list)
+    doi: str = ""
+    abstract: str = ""
+    url: str = ""
+    doc_type: str = ""                             # Artigo, Livro, Capítulo, Conferência, Tese, Outro
+    language: str = ""
+    triage: str = ""                               # "", "incluir", "talvez", "excluir"
+    notes: str = ""
+    source_file: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Reference":
+        valid = {f for f in cls.__dataclass_fields__}
+        filtered = {k: v for k, v in (data or {}).items() if k in valid}
+        if isinstance(filtered.get("authors"), tuple):
+            filtered["authors"] = list(filtered["authors"])
+        if isinstance(filtered.get("keywords"), tuple):
+            filtered["keywords"] = list(filtered["keywords"])
+        return cls(**filtered)
