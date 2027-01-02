@@ -48,6 +48,7 @@ from .enrich import DEFAULT_SOURCES, ENRICH_SOURCES, enrich_references, get_defa
 from .exporters import export_references
 from .filters import (anos_disponiveis, aplicar_filtros, doc_types_disponiveis,
                       idiomas_disponiveis, venues_disponiveis)
+from .fonts import register_bundled_fonts, resolve_font_families
 from .interactive_charts import InteractiveChartCard
 from .models import DOC_TYPE_OPTIONS, Reference, TRIAGE_LABELS
 from .network_view import NetworkCanvas
@@ -55,10 +56,12 @@ from .parsers import load_multiple_references, load_references
 from .pdf_report import generate_pdf_report
 from .project import load_project, save_project
 from .report import generate_report
+from .ui_theme import (ThemeAssetCache, configure_modern_ttk, make_kpi_icon,
+                       make_theme_icon_modern)
 from .updater import (REPO_URL, check_for_updates, download_release_asset,
                       get_local_git_info, perform_git_update)
 from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS,
-                        CITATION_CHART_BUILDERS, compute_stats,
+                        CITATION_CHART_BUILDERS, TEMAS, compute_stats,
                         cor, export_charts_png, set_dark_mode)
 
 try:
@@ -74,7 +77,9 @@ except ImportError:
     _HAS_IMAGETK = False
 
 FONTE_TITULO = "Plus Jakarta Sans" if sys.platform != "win32" else "Segoe UI"
+FONTE_TITULO_SEMI = FONTE_TITULO
 FONTE = "DM Sans" if sys.platform != "win32" else "Segoe UI"
+FONTE_MED = FONTE
 
 
 def _asset_path(*parts: str) -> str:
@@ -142,10 +147,27 @@ def _split_keywords_input(raw: str) -> list[str]:
 
 class ScholarVizApp(tk.Tk):
     def __init__(self):
+        global FONTE, FONTE_MED, FONTE_TITULO, FONTE_TITULO_SEMI
+        register_bundled_fonts()
         super().__init__(className="Scholarviz")
+        self._fonts = resolve_font_families(self)
+        FONTE = self._fonts["ui"]
+        FONTE_MED = self._fonts["ui_medium"]
+        FONTE_TITULO = self._fonts["title"]
+        FONTE_TITULO_SEMI = self._fonts["title_semi"]
+        self._theme_cache = ThemeAssetCache()
+        self._kpi_icon_refs = {}
+        self._sec_pills = []
+        # Alinha tipografia do Matplotlib com as fontes embutidas
+        try:
+            import matplotlib
+            matplotlib.rcParams["font.family"] = "sans-serif"
+            matplotlib.rcParams["font.sans-serif"] = [FONTE, "DejaVu Sans", "Arial"]
+        except Exception:
+            pass
         self.tk.call("tk", "appname", "Scholar Viz")
         self.title(f"Scholar Viz v{__version__} (Beta)")
-        self.geometry("1300x860")
+        self.geometry("1320x860")
         self.minsize(1120, 680)
 
         self.escuro = False
@@ -268,112 +290,13 @@ class ScholarVizApp(tk.Tk):
     # ------------------------------------------------------------------ estilo
     def _configurar_estilo(self):
         style = ttk.Style(self)
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
-
-        painel = cor("painel")
-        card = cor("card")
-        texto = cor("texto")
-        suave = cor("texto_suave")
-        primaria = cor("primaria")
-        primaria_esc = cor("primaria_escuro")
-        grade = cor("grade")
-
-        self.configure(bg=painel)
-        self.option_add("*TCombobox*Listbox.background", card)
-        self.option_add("*TCombobox*Listbox.foreground", texto)
-        self.option_add("*TCombobox*Listbox.selectBackground", primaria)
+        pal = TEMAS["escuro" if self.escuro else "claro"]
+        self.configure(bg=pal["painel"])
+        self.option_add("*TCombobox*Listbox.background", pal["card"])
+        self.option_add("*TCombobox*Listbox.foreground", pal["texto"])
+        self.option_add("*TCombobox*Listbox.selectBackground", pal["primaria"])
         self.option_add("*TCombobox*Listbox.selectForeground", "#FFFFFF")
-
-        style.configure("TFrame", background=painel)
-        style.configure("Card.TFrame", background=card)
-        style.configure("TLabel", background=painel, foreground=texto, font=(FONTE, 9))
-        style.configure("Card.TLabel", background=card, foreground=texto, font=(FONTE, 9))
-        style.configure("CardMuted.TLabel", background=card, foreground=suave, font=(FONTE, 8))
-        style.configure("Secao.TLabel", background=card, foreground=texto, font=(FONTE, 10, "bold"))
-        style.configure("Status.TLabel", background=painel, foreground=suave, font=(FONTE, 8))
-
-        style.configure("TCheckbutton", background=card, foreground=texto, font=(FONTE, 9))
-        style.map("TCheckbutton",
-                  background=[("active", card)],
-                  foreground=[("disabled", suave), ("active", texto)])
-
-        style.configure("TEntry", font=(FONTE, 9), fieldbackground=painel,
-                        foreground=texto, bordercolor=grade, lightcolor=grade,
-                        darkcolor=grade, insertcolor=texto, padding=3)
-        style.map("TEntry",
-                  fieldbackground=[("disabled", card)],
-                  foreground=[("disabled", suave)],
-                  bordercolor=[("focus", primaria)])
-
-        style.configure("TCombobox", font=(FONTE, 9), fieldbackground=painel,
-                        background=grade, foreground=texto, arrowcolor=texto,
-                        bordercolor=grade, padding=3)
-        style.map("TCombobox",
-                  fieldbackground=[("readonly", painel), ("disabled", card)],
-                  foreground=[("readonly", texto), ("disabled", suave)],
-                  selectbackground=[("readonly", painel)],
-                  selectforeground=[("readonly", texto)])
-
-        style.configure("TButton", font=(FONTE, 9), background=painel,
-                        foreground=texto, bordercolor=grade, padding=(8, 5))
-        style.map("TButton",
-                  background=[("active", grade), ("disabled", card)],
-                  foreground=[("disabled", suave)])
-
-        style.configure("Secondary.TButton", font=(FONTE, 9, "bold"),
-                        background=card, foreground=primaria, bordercolor=primaria,
-                        padding=(10, 7))
-        style.map("Secondary.TButton",
-                  background=[("active", grade), ("pressed", grade)],
-                  foreground=[("active", primaria_esc)])
-
-        style.configure("Primary.TButton", background=primaria, foreground="#FFFFFF",
-                        bordercolor=primaria, font=(FONTE, 10, "bold"), padding=(10, 8))
-        style.map("Primary.TButton",
-                  background=[("active", primaria_esc), ("pressed", primaria_esc)],
-                  foreground=[("active", "#FFFFFF")])
-
-        danger_bg = "#DC2626"
-        danger_act = "#B91C1C"
-        style.configure("Danger.TButton", background=danger_bg, foreground="#FFFFFF",
-                        bordercolor=danger_bg, font=(FONTE, 9, "bold"), padding=(10, 5))
-        style.map("Danger.TButton",
-                  background=[("disabled", card), ("active", danger_act), ("pressed", danger_act)],
-                  foreground=[("disabled", suave), ("active", "#FFFFFF")],
-                  bordercolor=[("disabled", grade)])
-
-        style.configure("Mini.TButton", font=(FONTE, 8), background=painel,
-                        foreground=primaria, bordercolor=grade, padding=(5, 1))
-        style.map("Mini.TButton",
-                  background=[("active", grade), ("disabled", card)],
-                  foreground=[("disabled", suave), ("active", primaria_esc)])
-
-        style.configure("TNotebook", background=painel, borderwidth=0)
-        style.configure("TNotebook.Tab", font=(FONTE, 9, "bold"),
-                        background=painel, foreground=suave, padding=[14, 8],
-                        bordercolor=grade)
-        style.map("TNotebook.Tab",
-                  background=[("selected", card), ("active", grade)],
-                  foreground=[("selected", primaria), ("active", texto)])
-
-        style.configure("Treeview", font=(FONTE, 9), rowheight=27,
-                        background=card, fieldbackground=card,
-                        foreground=texto, bordercolor=grade)
-        style.configure("Treeview.Heading", font=(FONTE, 9, "bold"),
-                        background=painel, foreground=texto,
-                        bordercolor=grade, relief="flat", padding=(6, 6))
-        style.map("Treeview.Heading", background=[("active", grade)])
-        style.map("Treeview",
-                  background=[("selected", primaria)],
-                  foreground=[("selected", "#FFFFFF")])
-
-        style.configure("Vertical.TScrollbar", background=grade, troughcolor=painel,
-                        bordercolor=painel, arrowcolor=suave)
-        style.configure("Horizontal.TScrollbar", background=grade, troughcolor=painel,
-                        bordercolor=painel, arrowcolor=suave)
+        configure_modern_ttk(style, pal, self.escuro, self._fonts, self._theme_cache)
 
     # -------------------------------------------------------------- interface
     def _construir_interface(self):
@@ -565,20 +488,20 @@ class ScholarVizApp(tk.Tk):
 
     def _construir_header(self):
         self.header_canvas = tk.Canvas(
-            self, height=86, highlightthickness=0, bd=0, bg=cor("cabecalho_inicio")
+            self, height=66, highlightthickness=0, bd=0, bg=cor("cabecalho_inicio")
         )
         self.header_canvas.pack(side="top", fill="x")
         self._header_logo_ref = self._carregar_png_redimensionado(
-            _asset_path("brand", "scholar-viz-simbolo-branco.png"), 44
+            _asset_path("brand", "scholar-viz-simbolo-branco.png"), 36
         )
-        self._tema_icon_light = self._criar_icone_tema(modo_escuro=False, size=22)
-        self._tema_icon_dark = self._criar_icone_tema(modo_escuro=True, size=22)
+        self._tema_icon_light = make_theme_icon_modern(dark_mode=False, size=18)
+        self._tema_icon_dark = make_theme_icon_modern(dark_mode=True, size=18)
         self.btn_tema = tk.Button(
             self.header_canvas,
             command=self.alternar_tema,
-            bg="#1E3A8A",
+            bg="#263FA6",
             fg="#FFFFFF",
-            activebackground="#2563EB",
+            activebackground="#3451C6",
             activeforeground="#FFFFFF",
             highlightbackground="#93C5FD",
             highlightthickness=1,
@@ -597,64 +520,76 @@ class ScholarVizApp(tk.Tk):
     def _desenhar_header(self, event=None):
         c = self.header_canvas
         w = max(event.width if event else c.winfo_width(), 900)
-        h = 86
+        h = 66
         c.delete("all")
 
         if _HAS_PIL:
             r1, g1, b1 = _hex_to_rgb(cor("cabecalho_inicio"))
-            r2, g2, b2 = _hex_to_rgb(cor("cabecalho_fim"))
+            r2, g2, b2 = _hex_to_rgb(cor("cabecalho_meio"))
+            r3, g3, b3 = _hex_to_rgb(cor("cabecalho_fim"))
             grad = Image.new("RGB", (w, h))
             draw = ImageDraw.Draw(grad)
             denom = max(w - 1, 1)
             for x in range(w):
                 t = x / denom
-                r = int(r1 + (r2 - r1) * t)
-                g = int(g1 + (g2 - g1) * t)
-                b = int(b1 + (b2 - b1) * t)
+                if t < 0.55:
+                    lt = t / 0.55
+                    r = int(r1 + (r2 - r1) * lt)
+                    g = int(g1 + (g2 - g1) * lt)
+                    b = int(b1 + (b2 - b1) * lt)
+                else:
+                    lt = (t - 0.55) / 0.45
+                    r = int(r2 + (r3 - r2) * lt)
+                    g = int(g2 + (g3 - g2) * lt)
+                    b = int(b2 + (b3 - b2) * lt)
                 draw.line([(x, 0), (x, h)], fill=(r, g, b))
+            # Linha sutil inferior de acabamento
+            draw.line([(0, h - 1), (w, h - 1)], fill=(96, 165, 250))
             self._header_bg_ref = _pil_to_photoimage(grad)
             c.create_image(0, 0, anchor="nw", image=self._header_bg_ref)
         else:
             c.configure(bg=cor("cabecalho_inicio"))
 
+        # Detalhe geométrico sutil no canto direito
+        c.create_oval(w - 190, -70, w + 40, 140, outline="#4F70E8", width=1)
+        c.create_oval(w - 135, -35, w + 10, 95, outline="#6380EF", width=1)
+
         tx = 20
         if self._header_logo_ref is not None:
             c.create_image(20, h // 2, anchor="w", image=self._header_logo_ref)
-            tx = 74
+            tx = 66
 
-        t1 = c.create_text(tx, 25, anchor="w", text="Scholar", fill="#FFFFFF",
-                           font=(FONTE_TITULO, 19, "bold"))
+        t1 = c.create_text(tx, 23, anchor="w", text="Scholar", fill="#FFFFFF",
+                           font=(FONTE_TITULO, 16, "bold"))
         bbox = c.bbox(t1)
-        x_viz = (bbox[2] + 5) if bbox else (tx + 96)
-        t2 = c.create_text(x_viz, 25, anchor="w", text="Viz", fill="#BAE6FD",
-                           font=(FONTE_TITULO, 19))
+        x_viz = (bbox[2] + 4) if bbox else (tx + 82)
+        t2 = c.create_text(x_viz, 23, anchor="w", text="Viz", fill="#BAE6FD",
+                           font=(FONTE_TITULO_SEMI, 16))
         b2 = c.bbox(t2)
-        px = (b2[2] + 12) if b2 else (x_viz + 48)
-        pill_txt = f"BETA · v{__version__}"
-        pt = c.create_text(px + 9, 25, anchor="w", text=pill_txt, fill="#E0E7FF",
-                           font=(FONTE, 8, "bold"))
+        px = (b2[2] + 12) if b2 else (x_viz + 40)
+        pill_txt = f"v{__version__}"
+        pt = c.create_text(px + 8, 23, anchor="w", text=pill_txt, fill="#E0E7FF",
+                           font=(FONTE_MED, 8))
         pb = c.bbox(pt)
         if pb:
             pr = self._retangulo_arredondado_canvas(
-                c, pb[0] - 8, pb[1] - 3, pb[2] + 8, pb[3] + 3, r=6,
-                fill="#312E81", outline="#93C5FD", width=1
+                c, pb[0] - 7, pb[1] - 2, pb[2] + 7, pb[3] + 2, r=7,
+                fill="#1E3A8A" if self.escuro else "#312E81", outline="#93C5FD", width=1
             )
             c.tag_lower(pr, pt)
 
-        lema = c.create_text(
-            tx + 10, 60, anchor="w",
+        c.create_text(
+            tx, 46, anchor="w",
             text="Visualizações bibliográficas, coautoria e citações offline",
-            fill="#FFFFFF", font=(FONTE, 9, "bold")
+            fill="#DBEAFE", font=(FONTE, 9)
         )
-        lb = c.bbox(lema)
-        if lb:
-            marcador = self._retangulo_arredondado_canvas(
-                c, lb[0] - 10, lb[1] - 4, lb[2] + 10, lb[3] + 4, r=7,
-                fill="#0F296E", outline="#60A5FA", width=1
-            )
-            c.tag_lower(marcador, lema)
 
-        c.create_window(w - 20, h // 2, anchor="e", window=self.btn_tema)
+        self.btn_tema.configure(
+            bg="#1E2F6E" if self.escuro else "#2A43A8",
+            activebackground="#2E4494" if self.escuro else "#3B57C9",
+            highlightbackground="#60A5FA" if self.escuro else "#93C5FD",
+        )
+        c.create_window(w - 18, h // 2, anchor="e", window=self.btn_tema)
 
     # ------------------------------------------------------------------ menu
     def _construir_menu(self):
@@ -771,7 +706,9 @@ class ScholarVizApp(tk.Tk):
         self.canvas_adv.configure(bg=cor("painel"))
         self.adv_inner.configure(bg=cor("painel"))
         self.chips_bar.configure(bg=cor("painel"))
-        self.sec_strip.configure(bg=cor("card"), highlightbackground=cor("grade"))
+        self.sec_strip.configure(bg=cor("painel"), highlightbackground=cor("painel"))
+        for pill in self._sec_pills:
+            pill.configure(bg=cor("card"), highlightbackground=cor("grade"))
         for lbl in self._sec_labels.values():
             lbl.configure(bg=cor("card"), fg=cor("texto"))
         self.detail_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
@@ -782,12 +719,19 @@ class ScholarVizApp(tk.Tk):
         self.detail_canvas.configure(bg=cor("card"))
         self.detail_inner.configure(bg=cor("card"))
         self.detail_fields_host.configure(bg=cor("card"))
+        field_bg = "#111A2E" if self.escuro else "#F8FAFC"
         for info in self._detail_field_widgets.values():
-            info["cell"].configure(bg=cor("painel"), highlightbackground=cor("grade"))
-            info["lbl"].configure(bg=cor("painel"), fg=cor("texto_suave"))
-            info["val"].configure(bg=cor("painel"), fg=cor("texto"))
-        self.detail_abstract.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
-        self.detail_notes.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
+            info["cell"].configure(bg=field_bg, highlightbackground=cor("grade"))
+            info["lbl"].configure(bg=field_bg, fg=cor("texto_suave"))
+            info["val"].configure(bg=field_bg, fg=cor("texto"))
+        self.detail_abstract.configure(
+            bg=field_bg, fg=cor("texto"), insertbackground=cor("texto"),
+            highlightbackground=cor("grade"), highlightcolor=cor("primaria"),
+        )
+        self.detail_notes.configure(
+            bg=field_bg, fg=cor("texto"), insertbackground=cor("texto"),
+            highlightbackground=cor("grade"), highlightcolor=cor("primaria"),
+        )
         if hasattr(self, "update_banner"):
             ub_bg = "#1E3A8A" if self.escuro else "#DBEAFE"
             ub_fg = "#EFF6FF" if self.escuro else "#1E3A8A"
@@ -800,10 +744,16 @@ class ScholarVizApp(tk.Tk):
             card_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
         for arrow_lbl in self._sidebar_arrows:
             arrow_lbl.configure(bg=cor("card"), fg=cor("primaria"))
-        for kpi_box, accent_key, num_lbl, rot_lbl in self._kpi_cards:
+        for kpi_box, accent_key, num_lbl, rot_lbl, icon_lbl, chave in self._kpi_cards:
             kpi_box.configure(bg=cor("card"), highlightbackground=cor("grade"))
-            num_lbl.configure(bg=cor("card"), fg=cor(accent_key))
+            num_lbl.configure(bg=cor("card"), fg=cor("texto"))
             rot_lbl.configure(bg=cor("card"), fg=cor("texto_suave"))
+            ico = make_kpi_icon(chave, cor(accent_key), cor("card"), size=36, dark=self.escuro)
+            if ico is not None:
+                self._kpi_icon_refs[chave] = ico
+                icon_lbl.configure(image=ico, bg=cor("card"))
+            else:
+                icon_lbl.configure(bg=cor("card"))
 
         self._construir_menu()
         self.network_view.aplicar_tema()
@@ -2440,9 +2390,9 @@ class ScholarVizApp(tk.Tk):
 
     # ------------------------------------------------------------ área principal
     def _construir_area_principal(self, parent):
-        # Linha 1: 5 KPIs principais
+        # Linha 1: 5 KPIs principais com ícones minimalistas
         cards = ttk.Frame(parent)
-        cards.pack(fill="x", pady=(0, 6))
+        cards.pack(fill="x", pady=(2, 8))
         defs = [
             ("total", "Referências", "primaria"),
             ("autores", "Autores", "destaque"),
@@ -2450,25 +2400,35 @@ class ScholarVizApp(tk.Tk):
             ("citacoes", "Citações", "amber"),
             ("media", "Média cit.", "teal"),
         ]
+        self._kpi_icon_refs = {}
         for idx, (chave, rotulo, accent_key) in enumerate(defs):
-            pad_r = 0 if idx == len(defs) - 1 else 8
+            pad_r = 0 if idx == len(defs) - 1 else 10
             box = tk.Frame(cards, bg=cor("card"), highlightbackground=cor("grade"),
                            highlightthickness=1, bd=0)
             box.pack(side="left", fill="x", expand=True, padx=(0, pad_r))
-            tk.Frame(box, bg=cor(accent_key), height=3).pack(side="top", fill="x")
-            num = tk.Label(box, text="-", bg=cor("card"), fg=cor(accent_key),
-                           font=(FONTE_TITULO, 17, "bold"))
-            num.pack(anchor="w", padx=12, pady=(8, 0))
-            rot = tk.Label(box, text=rotulo.upper(), bg=cor("card"),
-                           fg=cor("texto_suave"), font=(FONTE, 7, "bold"))
-            rot.pack(anchor="w", padx=12, pady=(1, 8))
+            inner_k = tk.Frame(box, bg=cor("card"))
+            inner_k.pack(fill="x", padx=12, pady=10)
+            ico = make_kpi_icon(chave, cor(accent_key), cor("card"), size=36, dark=self.escuro)
+            if ico is not None:
+                self._kpi_icon_refs[chave] = ico
+            icon_lbl = tk.Label(inner_k, image=ico if ico is not None else "", bg=cor("card"))
+            icon_lbl.pack(side="left", padx=(0, 10))
+            txt_col = tk.Frame(inner_k, bg=cor("card"))
+            txt_col.pack(side="left", fill="x", expand=True)
+            rot = tk.Label(txt_col, text=rotulo.upper(), bg=cor("card"),
+                           fg=cor("texto_suave"), font=(FONTE_MED, 7))
+            rot.pack(anchor="w")
+            num = tk.Label(txt_col, text="-", bg=cor("card"), fg=cor("texto"),
+                           font=(FONTE_TITULO, 15, "bold"))
+            num.pack(anchor="w", pady=(1, 0))
             self._stats_labels[chave] = num
-            self._kpi_cards.append((box, accent_key, num, rot))
+            self._kpi_cards.append((box, accent_key, num, rot, icon_lbl, chave))
 
-        # Linha 2: faixa compacta de métricas bibliométricas (Índice h, i10, etc.)
-        self.sec_strip = tk.Frame(parent, bg=cor("card"), highlightbackground=cor("grade"),
-                                  highlightthickness=1)
-        self.sec_strip.pack(fill="x", pady=(0, 6))
+        # Linha 2: métricas bibliométricas em pills discretos
+        self.sec_strip = tk.Frame(parent, bg=cor("painel"), highlightbackground=cor("painel"),
+                                  highlightthickness=0)
+        self.sec_strip.pack(fill="x", pady=(0, 8))
+        self._sec_pills = []
         for k, txt in [
             ("h_index", "Índice h: -"),
             ("i10", "i10: -"),
@@ -2476,9 +2436,13 @@ class ScholarVizApp(tk.Tk):
             ("coaut", "Coautoria: -"),
             ("cagr", "Crescimento: -"),
         ]:
-            lbl = tk.Label(self.sec_strip, text=txt, bg=cor("card"), fg=cor("texto"),
-                           font=(FONTE, 8, "bold"), padx=12, pady=5)
-            lbl.pack(side="left")
+            pill = tk.Frame(self.sec_strip, bg=cor("card"), highlightbackground=cor("grade"),
+                            highlightthickness=1, bd=0)
+            pill.pack(side="left", padx=(0, 8))
+            lbl = tk.Label(pill, text=txt, bg=cor("card"), fg=cor("texto"),
+                           font=(FONTE_MED, 8), padx=11, pady=5)
+            lbl.pack()
+            self._sec_pills.append(pill)
             self._sec_labels[k] = lbl
 
         # Linha 3: chips de filtros ativos (cross-filtering)
@@ -2536,11 +2500,11 @@ class ScholarVizApp(tk.Tk):
 
         # Barra de ações da tabela (seleção para exclusão + adicionar referência individual)
         self.table_toolbar = tk.Frame(self.tabela_tab, bg=cor("painel"))
-        self.table_toolbar.pack(fill="x", padx=4, pady=(6, 4))
-        ttk.Button(self.table_toolbar, text="Selecionar todas",
-                   command=self._selecionar_todas_para_excluir).pack(side="left", padx=(0, 4))
-        ttk.Button(self.table_toolbar, text="Desmarcar",
-                   command=self._desmarcar_todas_para_excluir).pack(side="left", padx=(0, 6))
+        self.table_toolbar.pack(fill="x", padx=4, pady=(8, 6))
+        ttk.Button(self.table_toolbar, text="Selecionar todas", style="Toolbar.TButton",
+                   command=self._selecionar_todas_para_excluir).pack(side="left", padx=(0, 6))
+        ttk.Button(self.table_toolbar, text="Desmarcar", style="Toolbar.TButton",
+                   command=self._desmarcar_todas_para_excluir).pack(side="left", padx=(0, 8))
         self.btn_excluir_sel = ttk.Button(
             self.table_toolbar, text="Excluir selecionadas",
             style="Danger.TButton", command=self._excluir_refs_selecionadas,
@@ -2548,7 +2512,7 @@ class ScholarVizApp(tk.Tk):
         )
         self.btn_excluir_sel.pack(side="left")
         ttk.Button(
-            self.table_toolbar, text="Adicionar Ref.", style="Secondary.TButton",
+            self.table_toolbar, text="+ Adicionar Ref.", style="Secondary.TButton",
             command=self._abrir_adicionar_ref_dialog,
         ).pack(side="right")
 
@@ -2639,26 +2603,27 @@ class ScholarVizApp(tk.Tk):
         self.detail_fields_host.columnconfigure(1, weight=1, uniform="df")
         self._detail_field_widgets = {}
 
+        field_bg = "#111A2E" if self.escuro else "#F8FAFC"
         for idx, (fkey, flabel, _ftype) in enumerate(DETAIL_FIELD_SPECS):
             r_i, c_i = divmod(idx, 2)
-            cell = tk.Frame(self.detail_fields_host, bg=cor("painel"),
+            cell = tk.Frame(self.detail_fields_host, bg=field_bg,
                             highlightbackground=cor("grade"), highlightthickness=1)
             cell.grid(row=r_i, column=c_i, sticky="ew", padx=(0, 6) if c_i == 0 else (0, 0), pady=2)
-            lbl = tk.Label(cell, text=f"{flabel}:", bg=cor("painel"), fg=cor("texto_suave"),
-                           font=(FONTE, 8, "bold"), anchor="w", width=19)
-            lbl.pack(side="left", padx=(6, 4), pady=3)
-            val = tk.Label(cell, text="-", bg=cor("painel"), fg=cor("texto"),
+            lbl = tk.Label(cell, text=f"{flabel}:", bg=field_bg, fg=cor("texto_suave"),
+                           font=(FONTE_MED, 8), anchor="w", width=19)
+            lbl.pack(side="left", padx=(8, 4), pady=4)
+            val = tk.Label(cell, text="-", bg=field_bg, fg=cor("texto"),
                            font=(FONTE, 8), anchor="w", justify="left")
-            val.pack(side="left", fill="x", expand=True, padx=(0, 4), pady=3)
+            val.pack(side="left", fill="x", expand=True, padx=(0, 4), pady=4)
             btn = ttk.Button(
                 cell, text="Editar", style="Mini.TButton",
                 command=lambda k=fkey: self._editar_campo_ref(k), state="disabled",
             )
-            btn.pack(side="right", padx=(2, 4), pady=2)
+            btn.pack(side="right", padx=(2, 5), pady=3)
             self._detail_field_widgets[fkey] = {"cell": cell, "lbl": lbl, "val": val, "btn": btn}
 
         body = ttk.Frame(self.detail_inner, style="Card.TFrame")
-        body.pack(fill="both", expand=True, padx=2, pady=(2, 4))
+        body.pack(fill="both", expand=True, padx=2, pady=(4, 4))
         body.columnconfigure(0, weight=3)
         body.columnconfigure(1, weight=2)
         body.rowconfigure(1, weight=1)
@@ -2676,38 +2641,40 @@ class ScholarVizApp(tk.Tk):
 
         self.detail_abstract = tk.Text(
             body, height=4, wrap="word", font=(FONTE, 9),
-            bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
-            bd=0, padx=8, pady=6, state="disabled"
+            bg=field_bg, fg=cor("texto"), insertbackground=cor("texto"),
+            bd=0, highlightthickness=1, highlightbackground=cor("grade"),
+            highlightcolor=cor("primaria"), padx=9, pady=7, state="disabled"
         )
-        self.detail_abstract.grid(row=1, column=0, sticky="nsew", pady=(2, 0))
+        self.detail_abstract.grid(row=1, column=0, sticky="nsew", pady=(3, 0))
 
         right_d = ttk.Frame(body, style="Card.TFrame")
-        right_d.grid(row=1, column=1, sticky="nsew", padx=(10, 0), pady=(2, 0))
+        right_d.grid(row=1, column=1, sticky="nsew", padx=(10, 0), pady=(3, 0))
         tri_row = ttk.Frame(right_d, style="Card.TFrame")
-        tri_row.pack(fill="x", pady=(0, 4))
+        tri_row.pack(fill="x", pady=(0, 5))
         for val, lbl in (("incluir", "Incluir"), ("talvez", "Talvez"),
                          ("excluir", "Excluir"), ("", "Limpar")):
             ttk.Button(tri_row, text=lbl,
-                       command=lambda v=val: self._definir_triagem(v)).pack(side="left", padx=(0, 3))
+                       command=lambda v=val: self._definir_triagem(v)).pack(side="left", padx=(0, 4))
         self.detail_notes = tk.Text(
             right_d, height=3, wrap="word", font=(FONTE, 9),
-            bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
-            bd=0, padx=8, pady=5
+            bg=field_bg, fg=cor("texto"), insertbackground=cor("texto"),
+            bd=0, highlightthickness=1, highlightbackground=cor("grade"),
+            highlightcolor=cor("primaria"), padx=9, pady=6
         )
         self.detail_notes.pack(fill="both", expand=True)
         self.detail_notes.bind("<FocusOut>", lambda _e: self._salvar_nota_ref())
         paned.add(self.detail_frame, weight=2)
 
     def _configurar_tags_tabela(self):
-        self.tree.tag_configure("par", background=cor("painel"))
+        self.tree.tag_configure("par", background="#111A2E" if self.escuro else "#F8FAFC")
         if self.escuro:
-            self.tree.tag_configure("tri_incluir", background="#064E3B", foreground="#ECFDF5")
-            self.tree.tag_configure("tri_talvez", background="#78350F", foreground="#FFFBEB")
-            self.tree.tag_configure("tri_excluir", background="#7F1D1D", foreground="#FEF2F2")
+            self.tree.tag_configure("tri_incluir", background="#0B3B2E", foreground="#A7F3D0")
+            self.tree.tag_configure("tri_talvez", background="#452708", foreground="#FDE68A")
+            self.tree.tag_configure("tri_excluir", background="#4C1111", foreground="#FECACA")
         else:
-            self.tree.tag_configure("tri_incluir", background="#DCFCE7", foreground="#14532D")
-            self.tree.tag_configure("tri_talvez", background="#FEF3C7", foreground="#78350F")
-            self.tree.tag_configure("tri_excluir", background="#FEE2E2", foreground="#7F1D1D")
+            self.tree.tag_configure("tri_incluir", background="#ECFDF5", foreground="#065F46")
+            self.tree.tag_configure("tri_talvez", background="#FFFBEB", foreground="#92400E")
+            self.tree.tag_configure("tri_excluir", background="#FEF2F2", foreground="#991B1B")
 
     def _on_tree_click(self, event):
         if self.tree.identify_region(event.x, event.y) != "cell":
