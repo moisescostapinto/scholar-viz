@@ -15,12 +15,15 @@ Recursos:
 - Exportação de referências formatadas (ABNT, APA, Chicago, IEEE)
 """
 import os
+import subprocess
 import sys
 import tempfile
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from . import __version__
 from .citations import NOMES_FORMATOS, formatar_referencias
 from .filters import aplicar_filtros, anos_disponiveis, venues_disponiveis
 from .network_view import NetworkCanvas
@@ -134,6 +137,44 @@ class ScholarVizApp(tk.Tk):
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True, padx=12, pady=12)
         self._construir_area_principal(main)
+        self._construir_menu()
+        self.bind("<Control-n>", lambda e: self._nova_janela())
+
+    # ------------------------------------------------------------------ menu
+    def _construir_menu(self):
+        menubar = tk.Menu(self)
+        menu_arquivo = tk.Menu(menubar, tearoff=0)
+        menu_arquivo.add_command(label="Nova aba", accelerator="Ctrl+N",
+                                 command=self._nova_janela)
+        menu_arquivo.add_separator()
+        menu_arquivo.add_command(label="Sair", command=self.destroy)
+        menubar.add_cascade(label="Arquivo", menu=menu_arquivo)
+
+        menu_ajuda = tk.Menu(menubar, tearoff=0)
+        menu_ajuda.add_command(label="Manual", command=self._abrir_manual)
+        menu_ajuda.add_command(label="Sobre", command=self._mostrar_sobre)
+        menubar.add_cascade(label="Ajuda", menu=menu_ajuda)
+        self.config(menu=menubar)
+
+    def _nova_janela(self):
+        """Abre uma nova janela do Scholar Viz para uma nova análise."""
+        if getattr(sys, "frozen", False):
+            subprocess.Popen([sys.executable])
+        else:
+            subprocess.Popen([sys.executable, os.path.abspath(sys.argv[0])])
+
+    def _abrir_manual(self):
+        webbrowser.open("https://github.com/moisescostapinto/scholar-viz#readme")
+
+    def _mostrar_sobre(self):
+        messagebox.showinfo(
+            "Sobre o Scholar Viz",
+            f"Scholar Viz — Versão Beta\nVersão {__version__}\n\n"
+            "Visualizações para bibliotecas de referências "
+            "(Google Acadêmico, Zotero e Mendeley).\n\n"
+            "Contribuído por: Moisés Costa Pinto (@moisescostapinto)\n"
+            "Licença: MIT",
+            parent=self)
 
     def alternar_tema(self):
         """Alterna claro/escuro reconstruindo a interface e os gráficos."""
@@ -203,6 +244,21 @@ class ScholarVizApp(tk.Tk):
 
         self.status = ttk.Label(parent, text="", style="Status.TLabel", wraplength=290)
         self.status.pack(anchor="w", padx=4, pady=(10, 0))
+
+        # Rola a sidebar com o mouse em QUALQUER widget dela (entries, botões…),
+        # não apenas sobre o canvas — essencial para rolar em janelas baixas.
+        def rolar(e):
+            para_cima = (getattr(e, "num", None) == 4) or (getattr(e, "delta", 0) > 0)
+            canvas.yview_scroll(-1 if para_cima else 1, "units")
+
+        def _vincular(widget):
+            widget.bind("<MouseWheel>", rolar)
+            widget.bind("<Button-4>", rolar)
+            widget.bind("<Button-5>", rolar)
+            for filho in widget.winfo_children():
+                _vincular(filho)
+
+        _vincular(inner)
 
     # ---------------------------------------------------------------- filtros
     def _construir_filtros(self, parent):

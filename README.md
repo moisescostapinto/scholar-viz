@@ -74,8 +74,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.6.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.6.0_all.deb
+# Baixe o arquivo scholar-viz_1.7.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.7.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -104,6 +104,16 @@ python app.py
    assim a área de visualização dos gráficos é ampliada. A barra lateral é
    rolável, para não cortar controles em janelas baixas.
 6. Use o botão **Modo escuro / Modo claro** no canto superior direito para alternar o tema.
+
+### Menu superior
+
+- **Arquivo > Nova aba** (ou `Ctrl+N`): abre uma nova janela para uma nova análise
+- **Arquivo > Sair**: encerra o aplicativo
+- **Ajuda > Manual**: abre o manual (README) no GitHub
+- **Ajuda > Sobre**: versão, contribuidor e licença (MIT)
+
+A **barra lateral esquerda** é rolável: use a barra de rolagem ou a roda do
+mouse sobre qualquer item dela para alcanzar todos os controles em janelas baixas.
 
 ### Linha de comando
 
@@ -166,14 +176,14 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.6.0_all.deb
+# gera dist-deb/scholar-viz_1.7.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.6.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.7.0_all.deb
 ```
 
 ## Filtros por categoria
@@ -258,7 +268,8 @@ scholar-viz/
 │   └── gui.py           # Interface gráfica moderna (resultados na janela)
 ├── exemplos/            # Bibliotecas de teste (.bib, .csv, .ris)
 ├── requirements.txt
-└── requirements-build.txt  # Dependências apenas de build (PyInstaller)
+├── requirements-build.txt  # Dependências apenas de build (PyInstaller)
+└── LICENSE                 # Licença MIT
 ```
 
 ## Licença

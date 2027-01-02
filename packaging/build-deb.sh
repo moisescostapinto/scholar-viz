@@ -18,7 +18,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="1.6.0"
+VERSION="1.7.0"
 STAGING="build-deb/scholar-viz"
 OUT_DIR="dist-deb"
 DEB="$OUT_DIR/scholar-viz_${VERSION}_all.deb"
@@ -96,8 +96,8 @@ fig.savefig(path, dpi=100)
 print(">>> Ícone gerado:", path)
 EOF
 
-# 6. Documentação e exemplos (sem artefatos gerados nos testes)
-cp README.md "$STAGING/usr/share/doc/scholar-viz/"
+# 6. Documentação, licença e exemplos (sem artefatos gerados nos testes)
+cp README.md LICENSE "$STAGING/usr/share/doc/scholar-viz/"
 cp -r exemplos "$STAGING/usr/share/doc/scholar-viz/"
 find "$STAGING/usr/share/doc/scholar-viz/exemplos" \
     \( -name "*_relatorio.html" -o -name "*_graficos" \) -exec rm -rf {} + 2>/dev/null || true
