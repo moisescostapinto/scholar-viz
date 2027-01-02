@@ -15,8 +15,11 @@ Aplicativo de desktop (Windows e Linux) que gera **relatórios com visualizaçõ
 
 ## Funcionalidades
 
-O relatório HTML gerado é autocontido (funciona offline, é só abrir no navegador) e inclui:
+O relatório HTML gerado é autocontido (funciona offline) e a **interface gráfica
+exibe tudo dentro da própria janela**, sem depender do navegador:
 
+- 🖥️ **Janela integrada** com cartões de estatísticas, aba de **gráficos embutidos**
+  (rolável) e aba de **tabela com todas as referências**
 - 📊 **Publicações por ano**
 - 👥 **Autores mais publicados**
 - 🔑 **Termos frequentes** (palavras-chave do arquivo ou, na falta delas, extraídos dos títulos)
@@ -65,8 +68,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.1.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.1.0_all.deb
+# Baixe o arquivo scholar-viz_1.2.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.2.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -84,11 +87,12 @@ Requer Ubuntu 22.04 ou superior.
 python app.py
 ```
 
-1. Clique em **Procurar…** e selecione o arquivo exportado (`.bib`, `.ris` ou `.csv`).
-2. Escolha onde salvar o relatório HTML.
-3. (Opcional) Marque **"Também exportar gráficos em PNG individual"** e escolha a pasta.
-4. Clique em **Gerar visualizações**.
-5. O relatório abre no navegador por padrão.
+1. Clique em **Procurar arquivo…** e selecione o arquivo exportado (`.bib`, `.ris` ou `.csv`).
+2. (Opcional) Escolha o destino do relatório HTML e marque a exportação de PNGs.
+3. Clique em **Gerar visualizações**.
+4. Os resultados aparecem **na própria janela**: cartões de estatísticas no topo,
+   gráficos na aba **Gráficos** e a tabela completa na aba **Referências**.
+   O relatório HTML também é salvo em disco, mas **nenhum navegador é aberto**.
 
 ### Linha de comando
 
@@ -137,14 +141,14 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.1.0_all.deb
+# gera dist-deb/scholar-viz_1.2.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.1.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.2.0_all.deb
 ```
 
 ## Formatos aceitos
@@ -178,7 +182,8 @@ scholar-viz/
 │   ├── models.py        # Modelo de dados (Reference)
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
 │   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
-│   └── report.py        # Geração do relatório HTML
+│   ├── report.py        # Geração do relatório HTML
+│   └── gui.py           # Interface gráfica moderna (resultados na janela)
 ├── exemplos/            # Bibliotecas de teste (.bib, .csv, .ris)
 ├── requirements.txt
 └── requirements-build.txt  # Dependências apenas de build (PyInstaller)
