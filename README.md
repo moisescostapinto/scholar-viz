@@ -29,6 +29,9 @@ exibe tudo dentro da própria janela**, sem depender do navegador:
 - 🔢 **Cartões de estatísticas** (total de referências, autores, período, citações)
 - 📋 **Tabela completa** com todas as referências
 - 🖼️ **Exportação dos gráficos em PNG individual** (na interface gráfica ou via `--png-dir` no CLI)
+- ⬇️ **Botão "Baixar gráfico"** no canto superior direito de cada gráfico (PNG em alta resolução)
+- 🔢 **Total de cada variável exhibido no final de cada barra** dos gráficos
+- 🕸️ **Aba "Rede interativa"**: nós visíveis proporcionais às citações, **hover** com nome completo e afilhiação do autor e **clique para expandir/recolher** os clusters de colaboração
 - ☁️ **Nuvem de palavras** entre os gráficos (das keywords ou dos títulos)
 - 🌗 **Tema claro e escuro** — alterne pelo botão no canto superior direito da janela
 - 🔢 **Versão Beta** identificada no título da janela
@@ -71,8 +74,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.5.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.5.0_all.deb
+# Baixe o arquivo scholar-viz_1.6.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.6.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -94,9 +97,13 @@ python app.py
 2. (Opcional) Escolha o destino do relatório HTML e marque a exportação de PNGs.
 3. Clique em **Gerar visualizações**.
 4. Os resultados aparecem **na própria janela**: cartões de estatísticas no topo,
-   gráficos na aba **Gráficos** e a tabela completa na aba **Referências**.
-   O relatório HTML também é salvo em disco, mas **nenhum navegador é aberto**.
-5. Use o botão **Modo escuro / Modo claro** no canto superior direito para alternar o tema.
+   gráficos na aba **Gráficos**, a **rede interativa** na aba **Rede interativa**
+   e a tabela completa na aba **Referências**. O relatório HTML também é salvo
+   em disco, mas **nenhum navegador é aberto**.
+5. Os **filtros ficam na barra lateral esquerda**, acima do botão de gerar —
+   assim a área de visualização dos gráficos é ampliada. A barra lateral é
+   rolável, para não cortar controles em janelas baixas.
+6. Use o botão **Modo escuro / Modo claro** no canto superior direito para alternar o tema.
 
 ### Linha de comando
 
@@ -159,24 +166,25 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.5.0_all.deb
+# gera dist-deb/scholar-viz_1.6.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.5.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.6.0_all.deb
 ```
 
 ## Filtros por categoria
 
-A barra de filtros no topo da janela permite refinar a visualização **em tempo
-real** (cartões, gráficos e tabela são atualizados): trecho de **título**,
-**autor**, **instituição**, **ano** (lista suspensa) e **veículo**
-periódico/evento. A busca ignora maiúsculas e acentos ("joao" encontra "João").
-O botão **Limpar** remove todos os filtros. Os filtros da janela afetam apenas a
-visualização; os artefatos HTML/PNG são gerados com a biblioteca completa.
+A barra de filtros na **barra lateral esquerda** (acima do botão de gerar)
+permite refinar a visualização **em tempo real** (cartões, gráficos, rede e
+tabela são atualizados): trecho de **título**, **autor**, **instituição**,
+**ano** (lista suspensa) e **veículo** periódico/evento. A busca ignora
+maiúsculas e acentos ("joao" encontra "João"). O botão **Limpar** remove todos
+os filtros. Os filtros da janela afetam apenas a visualização; os artefatos
+HTML/PNG são gerados com a biblioteca completa.
 
 No CLI, os mesmos filtros estão disponíveis como opções (nesse caso os
 artefatos gerados já consideram o subconjunto filtrado):
@@ -244,6 +252,7 @@ scholar-viz/
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
 │   ├── filters.py       # Filtros por categoria (título, autor, instituição, ano, veículo)
 │   ├── citations.py     # Formatação de referências (ABNT, APA, Chicago, IEEE)
+│   ├── network_view.py  # Rede de coautoria interativa (hover, clique para expandir)
 │   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
 │   ├── report.py        # Geração do relatório HTML
 │   └── gui.py           # Interface gráfica moderna (resultados na janela)

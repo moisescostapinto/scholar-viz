@@ -1,14 +1,18 @@
 """Interface gráfica moderna do Scholar Viz (Tkinter + ttk).
 
 Todo o resultado aparece **dentro da própria janela**: cartões de estatísticas,
-gráficos embutidos em aba rolável e tabela de referências. O navegador não é
-utilizado.
+gráficos embutidos, rede de coautoria interativa e tabela de referências.
+O navegador não é utilizado.
 
 Recursos:
-- Filtros por categoria em tempo real (título, autor, instituição, ano, veículo)
-- Tema claro/escuro (o botão no cabeçalho reconstrói a interface e os gráficos)
-- Título identifica a versão Beta
+- Filtros por categoria na barra lateral, acima do botão de gerar (título,
+  autor, instituição, ano, veículo), com atualização em tempo real
+- Aba **Rede interativa**: nós visíveis, hover com nome completo e afilhiação,
+  clique para expandir/recolher os clusters de colaboração de cada autor
+- Botão **Baixar gráfico** no canto superior direito de cada gráfico
+- Tema claro/escuro (botão no cabeçalho) e título "Versão Beta"
 - Upload de .bib, .ris, .csv, .txt, .xlsx e .xls (Google Acadêmico, Zotero, Mendeley)
+- Exportação de referências formatadas (ABNT, APA, Chicago, IEEE)
 """
 import os
 import sys
@@ -19,6 +23,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from .citations import NOMES_FORMATOS, formatar_referencias
 from .filters import aplicar_filtros, anos_disponiveis, venues_disponiveis
+from .network_view import NetworkCanvas
 from .parsers import load_references
 from .report import generate_report
 from .visualize import (CHART_BUILDERS, compute_stats, cor, dark_mode_ativo,
@@ -54,6 +59,7 @@ class ScholarVizApp(tk.Tk):
         self.f_venue = tk.StringVar(value="Todos")
 
         self._refs = []            # biblioteca carregada (completa)
+        self._filtradas_atuais = []  # subconjunto exibido na janela
         self._filtro_seq = 0       # controle de resultados obsoletos
         self._filtro_job = None    # debounce da digitação
         self._info_export = ""
@@ -123,11 +129,7 @@ class ScholarVizApp(tk.Tk):
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True)
-
-        sidebar = ttk.Frame(body, width=300)
-        sidebar.pack(side="left", fill="y", padx=(12, 0), pady=12)
-        sidebar.pack_propagate(False)
-        self._construir_sidebar(sidebar)
+        self._construir_sidebar(body)
 
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True, padx=12, pady=12)
@@ -149,18 +151,39 @@ class ScholarVizApp(tk.Tk):
         else:
             self._mostrar_estado_inicial()
 
+    # ------------------------------------------------------- barra lateral
     def _construir_sidebar(self, parent):
+        # Sidebar rolável: em janelas baixas nenhum controle fica cortado
+        container = ttk.Frame(parent, width=320)
+        container.pack(side="left", fill="y", padx=(12, 0), pady=12)
+        container.pack_propagate(False)
+        canvas = tk.Canvas(container, bg=cor("painel"), highlightthickness=0)
+        scroll = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+        inner = ttk.Frame(canvas)
+        item = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>",
+                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(item, width=e.width))
+        canvas.bind("<MouseWheel>",
+                    lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        canvas.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
+        canvas.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
+        parent = inner  # a partir daqui, os widgets vão para o conteúdo rolável
+
         ttk.Label(parent, text="1. Biblioteca exportada", style="Secao.TLabel").pack(
             anchor="w", padx=4)
         ttk.Entry(parent, textvariable=self.input_path).pack(fill="x", padx=4, pady=(4, 4))
         ttk.Button(parent, text="Procurar arquivo…", command=self._choose_input).pack(
-            fill="x", padx=4, pady=(0, 12))
+            fill="x", padx=4, pady=(0, 10))
 
         ttk.Label(parent, text="2. Relatório HTML (salvo em disco)", style="Secao.TLabel").pack(
             anchor="w", padx=4)
         ttk.Entry(parent, textvariable=self.output_path).pack(fill="x", padx=4, pady=(4, 4))
         ttk.Button(parent, text="Escolher destino…", command=self._choose_output).pack(
-            fill="x", padx=4, pady=(0, 12))
+            fill="x", padx=4, pady=(0, 10))
 
         ttk.Checkbutton(parent, text="Exportar gráficos em PNG também",
                         variable=self.export_png, command=self._toggle_png_dir).pack(
@@ -169,75 +192,41 @@ class ScholarVizApp(tk.Tk):
         self.png_entry.pack(fill="x", padx=4, pady=(4, 4))
         self.png_button = ttk.Button(parent, text="Escolher pasta…",
                                      command=self._choose_png_dir, state="disabled")
-        self.png_button.pack(fill="x", padx=4, pady=(0, 16))
+        self.png_button.pack(fill="x", padx=4, pady=(0, 8))
+
+        self._construir_filtros(parent)
 
         ttk.Button(parent, text="Gerar visualizações", style="Primary.TButton",
                    command=self._generate).pack(fill="x", padx=4, pady=4, ipady=6)
         ttk.Button(parent, text="Exportar citações (ABNT, APA…)",
                    command=self._exportar_citacoes).pack(fill="x", padx=4, pady=(0, 4))
 
-        self.status = ttk.Label(parent, text="", style="Status.TLabel", wraplength=280)
+        self.status = ttk.Label(parent, text="", style="Status.TLabel", wraplength=290)
         self.status.pack(anchor="w", padx=4, pady=(10, 0))
 
-    def _construir_area_principal(self, parent):
-        self._construir_barra_filtros(parent)
-
-        cards = ttk.Frame(parent)
-        cards.pack(fill="x", pady=(0, 12))
-        for chave, rotulo in [("total", "Referências"), ("autores", "Autores"),
-                              ("periodo", "Período"), ("citacoes", "Citações")]:
-            card = ttk.Frame(cards, style="Card.TFrame", padding=14)
-            card.pack(side="left", fill="x", expand=True, padx=(0, 10))
-            numero = ttk.Label(card, text="—", style="CardNumero.TLabel")
-            numero.pack(anchor="w")
-            ttk.Label(card, text=rotulo.upper(), style="CardRotulo.TLabel").pack(anchor="w")
-            self._stats_labels[chave] = numero
-
-        notebook = ttk.Notebook(parent)
-        notebook.pack(fill="both", expand=True)
-        self._construir_aba_graficos(notebook)
-        self._construir_aba_tabela(notebook)
-        notebook.add(self.graficos_tab, text="  Gráficos  ")
-        notebook.add(self.tabela_tab, text="  Referências  ")
-
     # ---------------------------------------------------------------- filtros
-    def _construir_barra_filtros(self, parent):
-        barra = ttk.Frame(parent)
-        barra.pack(fill="x", pady=(0, 12))
-        ttk.Label(barra, text="Filtrar:", style="Secao.TLabel").pack(side="left", padx=(0, 8))
-
-        linha1 = ttk.Frame(barra)
-        linha1.pack(fill="x", expand=True)
-        ttk.Label(linha1, text="Título").pack(side="left")
-        self.entry_titulo = ttk.Entry(linha1, textvariable=self.f_titulo)
-        self.entry_titulo.pack(side="left", fill="x", expand=True, padx=(4, 12))
-        ttk.Label(linha1, text="Autor").pack(side="left")
-        self.entry_autor = ttk.Entry(linha1, textvariable=self.f_autor)
-        self.entry_autor.pack(side="left", fill="x", expand=True, padx=(4, 0))
-
-        linha2 = ttk.Frame(barra)
-        linha2.pack(fill="x", expand=True, pady=(6, 0))
-        ttk.Label(linha2, text="Instituição").pack(side="left")
-        self.entry_inst = ttk.Entry(linha2, textvariable=self.f_instituicao)
-        self.entry_inst.pack(side="left", fill="x", expand=True, padx=(4, 12))
-        ttk.Label(linha2, text="Ano").pack(side="left")
-        self.combo_ano = ttk.Combobox(linha2, textvariable=self.f_ano,
-                                      state="readonly", width=10)
-        self.combo_ano.pack(side="left", padx=(4, 12))
-        ttk.Label(linha2, text="Veículo").pack(side="left")
-        self.combo_venue = ttk.Combobox(linha2, textvariable=self.f_venue,
-                                        state="readonly", width=18)
-        self.combo_venue.pack(side="left", padx=(4, 8))
-        ttk.Button(linha2, text="Limpar", command=self._limpar_filtros).pack(side="left")
-
-        if self._refs:  # reconstruído ao alternar o tema
+    def _construir_filtros(self, parent):
+        ttk.Label(parent, text="Filtrar por:", style="Secao.TLabel").pack(
+            anchor="w", padx=4, pady=(6, 2))
+        for rotulo, var in [("Título", self.f_titulo), ("Autor", self.f_autor),
+                            ("Instituição", self.f_instituicao)]:
+            ttk.Label(parent, text=rotulo).pack(anchor="w", padx=4)
+            entry = ttk.Entry(parent, textvariable=var)
+            entry.pack(fill="x", padx=4, pady=(2, 4))
+            entry.bind("<KeyRelease>", self._agendar_filtro)
+        ttk.Label(parent, text="Ano").pack(anchor="w", padx=4)
+        self.combo_ano = ttk.Combobox(parent, textvariable=self.f_ano, state="readonly")
+        self.combo_ano.pack(fill="x", padx=4, pady=(2, 4))
+        self.combo_ano.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
+        ttk.Label(parent, text="Veículo").pack(anchor="w", padx=4)
+        self.combo_venue = ttk.Combobox(parent, textvariable=self.f_venue, state="readonly")
+        self.combo_venue.pack(fill="x", padx=4, pady=(2, 4))
+        self.combo_venue.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
+        ttk.Button(parent, text="Limpar filtros", command=self._limpar_filtros).pack(
+            fill="x", padx=4, pady=(2, 8))
+        if self._refs:  # valores recriados ao alternar o tema
             self.combo_ano["values"] = ["Todos"] + [str(a) for a in anos_disponiveis(self._refs)]
             self.combo_venue["values"] = ["Todos"] + venues_disponiveis(self._refs)
-
-        for entry in (self.entry_titulo, self.entry_autor, self.entry_inst):
-            entry.bind("<KeyRelease>", self._agendar_filtro)
-        self.combo_ano.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
-        self.combo_venue.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
 
     def _agendar_filtro(self, _event=None):
         if self._filtro_job is not None:
@@ -264,7 +253,7 @@ class ScholarVizApp(tk.Tk):
         self._refrescar()
 
     def _refrescar(self):
-        """Aplica os filtros e atualiza cartões, gráficos e tabela (em thread)."""
+        """Aplica os filtros e atualiza cartões, gráficos, rede e tabela."""
         if not self._refs:
             return
         self._filtro_seq += 1
@@ -412,7 +401,10 @@ class ScholarVizApp(tk.Tk):
         self._refrescar()
 
     def _renderizar_graficos(self, refs):
-        """Salva uma cópia de cada gráfico em PNG para exibição na janela."""
+        """Salva cópias em PNG dos gráficos para exibição na janela.
+
+        Retorna lista de (título, slug, caminho_do_arquivo).
+        """
         images = []
         for title, slug, builder in CHART_BUILDERS:
             fig = builder(refs)
@@ -422,13 +414,34 @@ class ScholarVizApp(tk.Tk):
             fig.savefig(path, format="png", dpi=75, bbox_inches="tight",
                         facecolor=fig.get_facecolor())
             plt.close(fig)
-            images.append((title, path))
+            images.append((title, slug, path))
         return images
+
+    def _baixar_grafico(self, slug):
+        """Salva o gráfico em alta resolução (dpi 150) no arquivo escolhido."""
+        refs = self._filtradas_atuais or self._refs
+        builder = next((b for _t, s, b in CHART_BUILDERS if s == slug), None)
+        if builder is None or not refs:
+            return
+        fig = builder(refs)
+        if fig is None:
+            return
+        path = filedialog.asksaveasfilename(
+            title="Baixar gráfico", defaultextension=".png",
+            initialfile=f"{slug}.png", filetypes=[("Imagem PNG", "*.png")])
+        if not path:
+            plt.close(fig)
+            return
+        fig.savefig(path, format="png", dpi=150, bbox_inches="tight",
+                    facecolor=fig.get_facecolor())
+        plt.close(fig)
+        self.status.config(text=f"Gráfico salvo em: {path}")
 
     def _on_refresco(self, filtradas, stats, images, seq):
         if seq != self._filtro_seq:
             return  # uma filtragem mais recente (ou troca de tema) já foi aplicada
         try:
+            self._filtradas_atuais = filtradas
             periodo = (f'{stats["ano_inicial"]}–{stats["ano_final"]}'
                        if stats["ano_inicial"] else "—")
             citacoes = stats["citacoes_total"] if stats["citacoes_total"] is not None else "—"
@@ -445,11 +458,15 @@ class ScholarVizApp(tk.Tk):
                          text="Nenhuma referência corresponde aos filtros.",
                          bg=cor("painel"), fg=cor("texto_suave"),
                          font=(FONTE, 11)).pack(pady=40)
-            for title, path in images:
+            for title, slug, path in images:
                 card = tk.Frame(self.graficos_inner, bg=cor("card"))
                 card.pack(fill="x", padx=4, pady=(0, 12))
-                tk.Label(card, text=title, bg=cor("card"), fg=cor("texto"),
-                         font=(FONTE, 11, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
+                cab = tk.Frame(card, bg=cor("card"))
+                cab.pack(fill="x", padx=14, pady=(10, 4))
+                tk.Label(cab, text=title, bg=cor("card"), fg=cor("texto"),
+                         font=(FONTE, 11, "bold")).pack(side="left")
+                ttk.Button(cab, text="Baixar gráfico",
+                           command=lambda s=slug: self._baixar_grafico(s)).pack(side="right")
                 img = tk.PhotoImage(file=path)
                 self._chart_images.append(img)
                 tk.Label(card, image=img, bg=cor("card")).pack(padx=10, pady=(0, 10))
@@ -463,6 +480,8 @@ class ScholarVizApp(tk.Tk):
                     r.citations if r.citations is not None else "",
                 ), tags=("par",) if idx % 2 else ())
 
+            self.network_view.set_refs(filtradas)
+
             self.status.config(
                 text=f"Mostrando {len(filtradas)} de {len(self._refs)} referências"
                      f"{self._info_export}")
@@ -470,6 +489,27 @@ class ScholarVizApp(tk.Tk):
             pass  # interface reconstruída durante a atualização (troca de tema)
 
     # ---------------------------------------------------------------- abas
+    def _construir_area_principal(self, parent):
+        cards = ttk.Frame(parent)
+        cards.pack(fill="x", pady=(0, 12))
+        for chave, rotulo in [("total", "Referências"), ("autores", "Autores"),
+                              ("periodo", "Período"), ("citacoes", "Citações")]:
+            card = ttk.Frame(cards, style="Card.TFrame", padding=14)
+            card.pack(side="left", fill="x", expand=True, padx=(0, 10))
+            numero = ttk.Label(card, text="—", style="CardNumero.TLabel")
+            numero.pack(anchor="w")
+            ttk.Label(card, text=rotulo.upper(), style="CardRotulo.TLabel").pack(anchor="w")
+            self._stats_labels[chave] = numero
+
+        notebook = ttk.Notebook(parent)
+        notebook.pack(fill="both", expand=True)
+        self._construir_aba_graficos(notebook)
+        self._construir_aba_rede(notebook)
+        self._construir_aba_tabela(notebook)
+        notebook.add(self.graficos_tab, text="  Gráficos  ")
+        notebook.add(self.rede_tab, text="  Rede interativa  ")
+        notebook.add(self.tabela_tab, text="  Referências  ")
+
     def _construir_aba_graficos(self, notebook):
         self.graficos_tab = ttk.Frame(notebook)
         self.canvas_graficos = tk.Canvas(self.graficos_tab, bg=cor("painel"),
@@ -500,6 +540,11 @@ class ScholarVizApp(tk.Tk):
     def _rolar(self, event):
         self.canvas_graficos.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
+    def _construir_aba_rede(self, notebook):
+        self.rede_tab = ttk.Frame(notebook)
+        self.network_view = NetworkCanvas(self.rede_tab)
+        self.network_view.pack(fill="both", expand=True)
+
     def _construir_aba_tabela(self, notebook):
         self.tabela_tab = ttk.Frame(notebook)
         colunas = ("titulo", "autores", "ano", "local", "citacoes")
@@ -527,11 +572,11 @@ class ScholarVizApp(tk.Tk):
     def _mostrar_estado_inicial(self):
         tk.Label(
             self.graficos_inner,
-            text="Selecione uma biblioteca exportada ao lado e clique em\n"
-                 "“Gerar visualizações” para ver os gráficos aqui.\n\n"
-                 "Use a barra de filtros para refinar por título, autor,\n"
-                 "instituição, ano ou veículo. No canto superior direito,\n"
-                 "alterne entre os temas claro e escuro.",
+            text="Selecione uma biblioteca exportada na barra lateral e clique em\n"
+                 "“Gerar visualizações”.\n\n"
+                 "Os filtros ficam na barra lateral, acima do botão de gerar.\n"
+                 "Na aba “Rede interativa”, passe o mouse sobre um autor para ver\n"
+                 "nome e afiliação e clique no nó para expandir as colaborações.",
             bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 12),
         ).pack(padx=40, pady=60)
 

@@ -99,7 +99,10 @@ def _fig_to_base64(fig) -> str:
 def _barh(names: list, values: list, title: str, color=None):
     color = color or cor("primaria")
     fig, ax = _novo_fig((8, max(2.5, 0.42 * len(names) + 1)))
-    ax.barh(names[::-1], values[::-1], color=color)
+    bars = ax.barh(names[::-1], values[::-1], color=color)
+    if any(values):
+        ax.bar_label(bars, padding=3, fontsize=9, color=cor("texto"))
+    ax.margins(x=0.18)  # espaço para o rótulo no final de cada barra
     _estilizar_ax(ax, title, xlabel="Quantidade")
     return fig
 
@@ -128,7 +131,9 @@ def chart_publications_per_year(refs: list):
     # Largura cresce com o número de anos; rótulos rotacionados evitam sobreposição
     fig, ax = _novo_fig((max(8, 0.6 * n + 2), 4))
     x = list(range(n))
-    ax.bar(x, [c for _, c in ordered], color=cor("primaria"))
+    bars = ax.bar(x, [c for _, c in ordered], color=cor("primaria"))
+    ax.bar_label(bars, padding=2, fontsize=9, color=cor("texto"))
+    ax.margins(y=0.18)  # espaço para o total no topo de cada barra
     ax.set_xticks(x)
     labels = [str(y) for y, _ in ordered]
     if n > 6:
@@ -258,6 +263,14 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
     ax.set_title(f"Rede de coautoria — {legenda} · espessura ∝ colaborações",
                  fontsize=12, fontweight="bold", color=cor("texto"))
     ax.axis("off")
+    # Define os limites a partir das posições: sem isso os nós podem ficar
+    # fora da área visível (as arestas eram desenhadas, os nós não).
+    xs = [p[0] for p in pos.values()]
+    ys = [p[1] for p in pos.values()]
+    mx = (max(xs) - min(xs)) * 0.18 + 0.15
+    my = (max(ys) - min(ys)) * 0.18 + 0.15
+    ax.set_xlim(min(xs) - mx, max(xs) + mx)
+    ax.set_ylim(min(ys) - my, max(ys) + my)
     return fig
 
 
