@@ -6,24 +6,26 @@
   </picture>
 </p>
 
-# Scholar Viz v2.1.0
+# Scholar Viz v2.2.0
 
 Aplicativo de desktop (Linux, Windows e macOS) para análise bibliométrica interativa a partir de bibliotecas exportadas do Google Acadêmico, **Zotero**, **Mendeley** ou planilhas acadêmicas.
 
 > **Importante:** o Google Acadêmico proíbe download automatizado em seus Termos de Serviço. O Scholar Viz **não faz scraping**: você importa seus arquivos manualmente e todo o restante funciona **100% offline por padrão**. Consultas online (enriquecimento de metadados e análises por IA) acontecem apenas quando acionadas explicitamente por você.
 
-## Novidades da versão 2.1.0
+## Novidades da versão 2.2.0
+
+- **Visual Editorial Clean e fontes embutidas:** interface modernizada com controles arredondados (botões, entradas, abas estilo *underline* e barras de rolagem finas), cabeçalho mais compacto com badge de versão, ícones minimalistas nos KPIs, métricas secundárias em *pills*, paleta claro/escuro refinada e fontes **DM Sans** e **Plus Jakarta Sans** embutidas (licença OFL) para consistência entre Linux, Windows e macOS.
+- **Edição por variável na aba `Referências`:** ao clicar em uma referência, o painel de detalhes oferece botão **Editar** individual em cada campo (título, autores, ano, local/veículo, tipo publicação/evento/acadêmico como TCC/Dissertação/Tese, instituição, país, citações, palavras-chave, DOI, URL, PDF OA, idioma, fonte e resumo).
+- **Coluna `Excluir` na aba `Referências`:** checkboxes por linha (antes da coluna `Título`) com seleção individual ou total para remoção da base com confirmação.
+- **Botão `Adicionar Ref.`:** inclusão manual de uma referência por vez em `1. Fonte de dados`, na barra da aba `Referências` e no menu `Arquivo > Adicionar referência manual…` (arquivos em lote continuam em `1. Fonte de dados`).
+- **Deduplicação seletiva:** ao clicar em `Deduplicar`, uma pop-up lista os grupos encontrados com opção de **Selecionar tudo** ou marcar grupos específicos, mesclando e preservando a maior quantidade de informações (incluindo `country` e `oa_url`).
+- **Gráfico `Rede de coautoria` removido da aba `Gráficos`:** a visualização dedicada continua disponível na aba **Rede interativa**.
+
+### Destaques da versão 2.1.0
 
 - **Barra lateral em menus dropdown (recolhíveis):** `1. Fonte de dados` abre sempre expandido ao iniciar, enquanto `2. Saída e exportações` e `3. Filtros` iniciam recolhidos com seta à direita para expandir.
 - **Conexão de IA centralizada no menu `Ferramentas`:** acesse `Ferramentas > Configurar IA (API key)…` (com suporte aos modelos mais recentes e botão `Atualizar modelos`).
-- **Nova aba `Citações`:** reúne 6 gráficos dedicados ao impacto:
-  - **Mais citadas** (movido da aba `Gráficos`)
-  - **Autores mais citados**
-  - **Citações por ano**
-  - **Citações por país**
-  - **Mapa de citações por país (Equal Earth / Terra Igual):** mapa-múndi interativo com cores de intensidade por citações e tooltip ao passar o mouse exibindo país, número de citações, trabalho mais citado e autor (clique para abrir detalhes do artigo).
-  - **Termos mais citados**
-- **Relatórios HTML e PDF atualizados:** incluem os novos gráficos de citações e o mapa-múndi Equal Earth (offline, embutido).
+- **Nova aba `Citações`:** reúne 6 gráficos dedicados ao impacto (Mais citadas, Autores mais citados, Citações por ano, Citações por país, Mapa de citações por país na projeção **Equal Earth** e Termos mais citados), também incluídos nos relatórios HTML e PDF offline.
 
 ## Principais funcionalidades
 
@@ -54,12 +56,12 @@ Baixe o instalador da sua plataforma na página de **[Releases](https://github.c
 
 | Plataforma | Arquivo | Como instalar |
 |---|---|---|
-| **Linux (Ubuntu/Debian)** | `scholar-viz_2.1.0_all.deb` | `sudo apt install ./scholar-viz_2.1.0_all.deb` |
-| **Linux (portátil)** | `ScholarViz-v2.1.0-linux-x86_64.tar.gz` | Extraia e execute `./ScholarViz/ScholarViz` |
-| **Windows (instalador)** | `ScholarViz-v2.1.0-windows-setup.exe` | Dê duplo clique e siga o assistente (Inno Setup) |
-| **Windows (portátil)** | `ScholarViz-v2.1.0-windows-x64.zip` | Extraia e execute `ScholarViz\ScholarViz.exe` |
-| **macOS (instalador)** | `ScholarViz-v2.1.0-macos.dmg` | Abra o `.dmg` e arraste `ScholarViz.app` para `Aplicativos` |
-| **macOS (portátil)** | `ScholarViz-v2.1.0-macos.zip` | Extraia e abra `ScholarViz.app` |
+| **Linux (Ubuntu/Debian)** | `scholar-viz_2.2.0_all.deb` | `sudo apt install ./scholar-viz_2.2.0_all.deb` |
+| **Linux (portátil)** | `ScholarViz-v2.2.0-linux-x86_64.tar.gz` | Extraia e execute `./ScholarViz/ScholarViz` |
+| **Windows (instalador)** | `ScholarViz-v2.2.0-windows-setup.exe` | Dê duplo clique e siga o assistente (Inno Setup) |
+| **Windows (portátil)** | `ScholarViz-v2.2.0-windows-x64.zip` | Extraia e execute `ScholarViz\ScholarViz.exe` |
+| **macOS (instalador)** | `ScholarViz-v2.2.0-macos.dmg` | Abra o `.dmg` e arraste `ScholarViz.app` para `Aplicativos` |
+| **macOS (portátil)** | `ScholarViz-v2.2.0-macos.zip` | Extraia e abra `ScholarViz.app` |
 
 > **Observação sobre segurança:** os executáveis desta versão não possuem assinatura digital paga (Apple Developer / Authenticode). Na primeira abertura, o Windows SmartScreen ou o macOS Gatekeeper podem exibir um aviso pedindo confirmação para executar.
 
@@ -133,12 +135,12 @@ python build.py
 ### Pacote `.deb` (Ubuntu/Debian)
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_2.1.0_all.deb
-sudo apt install ./dist-deb/scholar-viz_2.1.0_all.deb
+# gera dist-deb/scholar-viz_2.2.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_2.2.0_all.deb
 ```
 
 ### Releases automáticos (GitHub Actions)
-O workflow `.github/workflows/release.yml` compila e publica automaticamente os instaladores de Linux (`.deb` e `.tar.gz`), Windows (`.exe` Inno Setup e `.zip`) e macOS (`.dmg` e `.zip`) ao enviar uma tag `v*` (ex.: `git tag -a v2.1.0 -m "Scholar Viz v2.1.0" && git push origin v2.1.0`) ou ao acionar **Actions > Run workflow**.
+O workflow `.github/workflows/release.yml` compila e publica automaticamente os instaladores de Linux (`.deb` e `.tar.gz`), Windows (`.exe` Inno Setup e `.zip`) e macOS (`.dmg` e `.zip`) ao enviar uma tag `v*` (ex.: `git tag -a v2.2.0 -m "Scholar Viz v2.2.0" && git push origin v2.2.0`) ou ao acionar **Actions > Run workflow**.
 
 ## Licença
 
