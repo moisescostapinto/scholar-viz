@@ -21,7 +21,8 @@ from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.patches import FancyBboxPatch
 
 from . import __version__
-from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS, compute_stats,
+from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS,
+                        CITATION_CHART_BUILDERS, compute_stats,
                         dark_mode_ativo, set_dark_mode)
 
 # A4 paisagem (polegadas)
@@ -274,7 +275,7 @@ def generate_pdf_report(
 
     analyses = ai_analyses or {}
     stats = compute_stats(refs)
-    pool = CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
+    pool = CHART_BUILDERS + CITATION_CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
 
     # Gera sempre no tema claro para leitura e impressão nítida no PDF
     prev_dark = dark_mode_ativo()

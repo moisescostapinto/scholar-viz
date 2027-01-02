@@ -56,7 +56,8 @@ from .project import load_project, save_project
 from .report import generate_report
 from .updater import (REPO_URL, check_for_updates, download_release_asset,
                       get_local_git_info, perform_git_update)
-from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS, compute_stats,
+from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS,
+                        CITATION_CHART_BUILDERS, compute_stats,
                         cor, export_charts_png, set_dark_mode)
 
 try:
@@ -158,6 +159,7 @@ class ScholarVizApp(tk.Tk):
         self._filtro_job = None
         self._info_export = ""
         self._last_report_path = ""
+        self._cit_dirty = True
         self._adv_dirty = True
 
         # Ordenação da tabela
@@ -169,7 +171,10 @@ class ScholarVizApp(tk.Tk):
         self._sec_labels = {}
         self._kpi_cards = []
         self._sidebar_cards = []
+        self._sidebar_arrows = []
+        self._sidebar_sections = {}
         self._chart_widgets = []
+        self._cit_widgets = []
         self._adv_widgets = []
         self._col_titles = {
             "titulo": "Título",
@@ -380,6 +385,9 @@ class ScholarVizApp(tk.Tk):
                 break
             if hasattr(self, "graficos_tab") and w is self.graficos_tab:
                 target_canvas = self.canvas_graficos
+                break
+            if hasattr(self, "cit_tab") and w is self.cit_tab:
+                target_canvas = self.canvas_cit
                 break
             if hasattr(self, "adv_tab") and w is self.adv_tab:
                 target_canvas = self.canvas_adv
@@ -719,6 +727,8 @@ class ScholarVizApp(tk.Tk):
 
         for card_frame in self._sidebar_cards:
             card_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
+        for arrow_lbl in self._sidebar_arrows:
+            arrow_lbl.configure(bg=cor("card"), fg=cor("primaria"))
         for kpi_box, accent_key, num_lbl, rot_lbl in self._kpi_cards:
             kpi_box.configure(bg=cor("card"), highlightbackground=cor("grade"))
             num_lbl.configure(bg=cor("card"), fg=cor(accent_key))
@@ -728,6 +738,7 @@ class ScholarVizApp(tk.Tk):
         self.network_view.aplicar_tema()
 
         if self._refs:
+            self._cit_dirty = True
             self._adv_dirty = True
             self._refrescar()
         else:
@@ -739,18 +750,66 @@ class ScholarVizApp(tk.Tk):
         self._aplicar_tema()
 
     # ------------------------------------------------------- barra lateral
-    def _novo_card_sidebar(self, parent, titulo: str, badge_var=None):
+    def _novo_card_sidebar(self, parent, titulo: str, badge_var=None,
+                           expanded: bool = False, section_key: str = ""):
         box = tk.Frame(parent, bg=cor("card"), highlightbackground=cor("grade"),
                        highlightthickness=1, bd=0)
         box.pack(fill="x", padx=(2, 6), pady=(0, 8))
         self._sidebar_cards.append(box)
-        topo = ttk.Frame(box, style="Card.TFrame")
-        topo.pack(fill="x", padx=11, pady=(8, 4))
-        ttk.Label(topo, text=titulo, style="Secao.TLabel").pack(side="left")
+
+        topo = ttk.Frame(box, style="Card.TFrame", cursor="hand2")
+        topo.pack(fill="x", padx=11, pady=(8, 8))
+
+        lbl_tit = ttk.Label(topo, text=titulo, style="Secao.TLabel", cursor="hand2")
+        lbl_tit.pack(side="left")
+
+        arrow_lbl = tk.Label(
+            topo, text="▾" if expanded else "▸",
+            bg=cor("card"), fg=cor("primaria"),
+            font=(FONTE_TITULO, 11, "bold"), cursor="hand2", padx=4,
+        )
+        arrow_lbl.pack(side="right")
+        self._sidebar_arrows.append(arrow_lbl)
+
+        lbl_badge = None
         if badge_var is not None:
-            ttk.Label(topo, textvariable=badge_var, style="CardMuted.TLabel").pack(side="right")
+            lbl_badge = ttk.Label(topo, textvariable=badge_var, style="CardMuted.TLabel", cursor="hand2")
+            lbl_badge.pack(side="right", padx=(0, 6))
+
         corpo = ttk.Frame(box, style="Card.TFrame")
-        corpo.pack(fill="x", padx=11, pady=(0, 10))
+        state = {"expanded": bool(expanded)}
+
+        def _apply():
+            if state["expanded"]:
+                corpo.pack(fill="x", padx=11, pady=(0, 10))
+                topo.pack_configure(pady=(8, 4))
+                arrow_lbl.config(text="▾")
+            else:
+                corpo.pack_forget()
+                topo.pack_configure(pady=(8, 8))
+                arrow_lbl.config(text="▸")
+            if hasattr(self, "sidebar_canvas"):
+                self.sidebar_canvas.after_idle(
+                    lambda: self.sidebar_canvas.configure(scrollregion=self.sidebar_canvas.bbox("all"))
+                )
+
+        def _toggle(_event=None):
+            state["expanded"] = not state["expanded"]
+            _apply()
+
+        for clickable in (topo, lbl_tit, arrow_lbl, lbl_badge):
+            if clickable is not None:
+                clickable.bind("<Button-1>", _toggle)
+
+        _apply()
+        if section_key:
+            self._sidebar_sections[section_key] = {
+                "state": state,
+                "toggle": _toggle,
+                "apply": _apply,
+                "body": corpo,
+                "arrow": arrow_lbl,
+            }
         return corpo
 
     def _construir_sidebar(self, parent):
@@ -770,8 +829,8 @@ class ScholarVizApp(tk.Tk):
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(item, width=e.width))
 
-        # Bloco 1: Fonte de dados (com "Gerar visualizações" em destaque azul)
-        c1 = self._novo_card_sidebar(inner, "1. Fonte de dados")
+        # Bloco 1: Fonte de dados (sempre expandido ao iniciar)
+        c1 = self._novo_card_sidebar(inner, "1. Fonte de dados", expanded=True, section_key="fonte")
         ttk.Label(c1, text="Um ou mais arquivos (.bib, .ris, .csv, .txt, .xlsx)",
                   style="CardMuted.TLabel").pack(anchor="w")
         ttk.Entry(c1, textvariable=self.input_path).pack(fill="x", pady=(2, 5))
@@ -790,8 +849,8 @@ class ScholarVizApp(tk.Tk):
         ttk.Button(c1, text="Gerar visualizações", style="Primary.TButton",
                    command=self._generate).pack(fill="x", pady=(2, 0))
 
-        # Bloco 2: Saída e exportações (HTML, PNG, PDF, citações, recorte e IA)
-        c2 = self._novo_card_sidebar(inner, "2. Saída e exportações")
+        # Bloco 2: Saída e exportações (dropdown, inicia recolhido)
+        c2 = self._novo_card_sidebar(inner, "2. Saída e exportações", expanded=False, section_key="saida")
         ttk.Label(c2, text="Relatório HTML interativo (offline)",
                   style="CardMuted.TLabel").pack(anchor="w")
         ttk.Entry(c2, textvariable=self.output_path).pack(fill="x", pady=(2, 5))
@@ -815,13 +874,12 @@ class ScholarVizApp(tk.Tk):
         ttk.Button(c2, text="Exportar recorte (.bib/.ris/.csv/.xlsx)",
                    command=self._exportar_dataset).pack(fill="x", pady=(0, 5))
         ttk.Button(c2, text="Exportar relatório PDF…",
-                   command=self._exportar_pdf).pack(fill="x", pady=(0, 5))
-        ttk.Button(c2, text="Conectar IA (API key)…",
-                   command=self._abrir_config_ia).pack(fill="x")
+                   command=self._exportar_pdf).pack(fill="x")
 
-        # Bloco 3: Filtros combináveis
+        # Bloco 3: Filtros combináveis (dropdown, inicia recolhido)
         self.filtros_badge = tk.StringVar(value="")
-        c3 = self._novo_card_sidebar(inner, "3. Filtros", badge_var=self.filtros_badge)
+        c3 = self._novo_card_sidebar(inner, "3. Filtros", badge_var=self.filtros_badge,
+                                     expanded=False, section_key="filtros")
         self._construir_filtros(c3)
 
         self.status = ttk.Label(inner, text="", style="Status.TLabel", wraplength=274)
@@ -1056,8 +1114,12 @@ class ScholarVizApp(tk.Tk):
         self._atualizar_kpis(stats)
         self._renderizar_graficos_interativos(filtradas, self.graficos_inner,
                                               CHART_BUILDERS, self._chart_widgets)
+        self._cit_dirty = True
         self._adv_dirty = True
-        if self.notebook.select() == str(self.adv_tab):
+        cur_tab = self.notebook.select()
+        if cur_tab == str(self.cit_tab):
+            self._renderizar_aba_citacoes()
+        elif cur_tab == str(self.adv_tab):
             self._renderizar_aba_avancada()
         self._preencher_tabela()
         self.network_view.set_refs(filtradas)
@@ -1106,16 +1168,22 @@ class ScholarVizApp(tk.Tk):
             allow_top = slug in {
                 "publicacoes_por_ano", "autores_mais_publicados", "termos_frequentes",
                 "periodicos_e_eventos", "mais_citadas", "rede_de_coautoria",
+                "autores_mais_citados", "citacoes_por_ano", "citacoes_por_pais",
+                "termos_mais_citados",
                 "evolucao_tematica", "heatmap_autor_ano", "coocorrencia_palavras",
             }
-            allow_all_opt = (slug == "publicacoes_por_ano")
+            allow_all_opt = slug in ("publicacoes_por_ano", "citacoes_por_ano")
             allow_txt = (slug == "nuvem_de_palavras")
-            allow_log = slug in {"mais_citadas", "citacoes_vs_ano"}
-            if slug == "publicacoes_por_ano":
+            allow_log = slug in {
+                "mais_citadas", "citacoes_vs_ano", "autores_mais_citados",
+                "citacoes_por_ano", "citacoes_por_pais", "mapa_citacoes_pais",
+                "termos_mais_citados",
+            }
+            if slug in ("publicacoes_por_ano", "citacoes_por_ano"):
                 default_n = "Tudo"
             elif slug == "evolucao_tematica":
                 default_n = 6
-            elif slug in ("termos_frequentes", "rede_de_coautoria", "coocorrencia_palavras"):
+            elif slug in ("termos_frequentes", "termos_mais_citados", "rede_de_coautoria", "coocorrencia_palavras"):
                 default_n = 15
             else:
                 default_n = 10
@@ -1151,6 +1219,14 @@ class ScholarVizApp(tk.Tk):
                      bg=cor("painel"), fg=cor("texto_suave"),
                      font=(FONTE, 10)).pack(pady=44)
 
+    def _renderizar_aba_citacoes(self):
+        if not self._cit_dirty:
+            return
+        self._cit_dirty = False
+        self._renderizar_graficos_interativos(
+            self._filtradas_atuais, self.cit_inner, CITATION_CHART_BUILDERS, self._cit_widgets
+        )
+
     def _renderizar_aba_avancada(self):
         if not self._adv_dirty:
             return
@@ -1160,7 +1236,12 @@ class ScholarVizApp(tk.Tk):
         )
 
     def _on_tab_changed(self, _event=None):
-        if self._refs and self.notebook.select() == str(self.adv_tab):
+        if not self._refs:
+            return
+        cur = self.notebook.select()
+        if cur == str(self.cit_tab):
+            self._renderizar_aba_citacoes()
+        elif cur == str(self.adv_tab):
             self._renderizar_aba_avancada()
 
     # ---------------------------------------------------------------- arquivos
@@ -1511,10 +1592,12 @@ class ScholarVizApp(tk.Tk):
         if self._ai_batch_running:
             messagebox.showinfo("Em andamento", "Já existe uma análise em lote em execução.", parent=self)
             return
-        # Garante que os cards da aba avançada também existam caso queira atualizar ao vivo
+        # Garante que os cards das abas Citações e Avançada também existam
+        if self._cit_dirty:
+            self._renderizar_aba_citacoes()
         if self._adv_dirty:
             self._renderizar_aba_avancada()
-        cards = list(self._chart_widgets) + list(self._adv_widgets)
+        cards = list(self._chart_widgets) + list(self._cit_widgets) + list(self._adv_widgets)
         if not cards:
             return
         cfg = self._ai_config
@@ -2211,10 +2294,12 @@ class ScholarVizApp(tk.Tk):
         self.notebook = ttk.Notebook(parent)
         self.notebook.pack(fill="both", expand=True)
         self._construir_aba_graficos(self.notebook)
+        self._construir_aba_citacoes(self.notebook)
         self._construir_aba_avancada(self.notebook)
         self._construir_aba_rede(self.notebook)
         self._construir_aba_tabela(self.notebook)
         self.notebook.add(self.graficos_tab, text="  Gráficos  ")
+        self.notebook.add(self.cit_tab, text="  Citações  ")
         self.notebook.add(self.adv_tab, text="  Análise Avançada  ")
         self.notebook.add(self.rede_tab, text="  Rede interativa  ")
         self.notebook.add(self.tabela_tab, text="  Referências  ")
@@ -2238,6 +2323,9 @@ class ScholarVizApp(tk.Tk):
 
     def _construir_aba_graficos(self, notebook):
         self.graficos_tab, self.canvas_graficos, self.graficos_inner = self._criar_aba_rolavel(notebook)
+
+    def _construir_aba_citacoes(self, notebook):
+        self.cit_tab, self.canvas_cit, self.cit_inner = self._criar_aba_rolavel(notebook)
 
     def _construir_aba_avancada(self, notebook):
         self.adv_tab, self.canvas_adv, self.adv_inner = self._criar_aba_rolavel(notebook)

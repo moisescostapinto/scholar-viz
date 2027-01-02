@@ -314,6 +314,21 @@ def _apply_openalex_work(ref: Reference, work: dict) -> list[str]:
                     break
             if ref.institution:
                 break
+    if not ref.country:
+        for auth in (work.get("authorships") or []):
+            cc_list = auth.get("countries") or []
+            if cc_list and str(cc_list[0]).strip():
+                ref.country = str(cc_list[0]).strip().upper()
+                updated.append("país")
+                break
+            for inst in (auth.get("institutions") or []):
+                cc = (inst.get("country_code") or "").strip().upper()
+                if cc:
+                    ref.country = cc
+                    updated.append("país")
+                    break
+            if ref.country:
+                break
     if not ref.year and work.get("publication_year"):
         ref.year = int(work["publication_year"])
         updated.append("ano")

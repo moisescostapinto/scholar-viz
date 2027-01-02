@@ -25,6 +25,7 @@ try:
 except Exception:
     _HAS_TKAGG = False
 
+from .countries import point_in_ring
 from .visualize import cor, dark_mode_ativo, get_word_frequencies
 
 
@@ -282,6 +283,35 @@ class InteractiveChartCard(tk.Frame):
                         tip = f"{authors[row]}\n{years[col]}: {val} publicação(ões)\nClique para filtrar"
                         boxes.append(("rect", (x1, y1, x2, y2),
                                       ("filter", {"autor": authors[row], "ano": years[col]}), tip))
+
+        elif kind == "world_map":
+            polys = meta.get("polygons") or []
+            tot = max(meta.get("total", 1), 1)
+            for _iso3, name_pt, proj_ring, entry in polys:
+                disp_pts = ax.transData.transform(proj_ring)
+                ring_px = [(float(px), float(fig_h_px - py)) for px, py in disp_pts]
+                xs = [p[0] for p in ring_px]
+                ys = [p[1] for p in ring_px]
+                bbox = (min(xs), min(ys), max(xs), max(ys))
+                if entry and entry.get("citations", 0) > 0:
+                    cits = entry["citations"]
+                    pct = 100.0 * cits / tot
+                    top_t = entry.get("top_title", "")
+                    if len(top_t) > 54:
+                        top_t = top_t[:53] + "…"
+                    top_a = entry.get("top_author", "Autor não informado")
+                    tip = (
+                        f"{name_pt}\n"
+                        f"Citações: {cits} ({pct:.1f}%) · {entry.get('papers', 0)} trabalho(s)\n"
+                        f"Mais citado: {top_t}\n"
+                        f"Autor: {top_a}\n"
+                        "Clique para abrir detalhes"
+                    )
+                    payload = ("ref", entry.get("top_ref"))
+                else:
+                    tip = f"{name_pt}\nSem citações registradas no recorte"
+                    payload = None
+                boxes.append(("poly", (bbox, ring_px), payload, tip))
         return boxes
 
     def render(self):
@@ -318,6 +348,8 @@ class InteractiveChartCard(tk.Frame):
                 hint = "Passe o mouse · Clique em uma bolha para ver o artigo"
             elif k == "heatmap":
                 hint = "Passe o mouse · Clique em uma célula para filtrar Autor + Ano"
+            elif k == "world_map":
+                hint = "Passe o mouse sobre um país para ver citações, trabalho mais citado e autor · Clique para abrir detalhes"
             else:
                 hint = "Use 'Tela cheia' para ampliar este gráfico"
         else:
@@ -470,6 +502,11 @@ class InteractiveChartCard(tk.Frame):
             elif kind == "circle":
                 cx, cy, r = coords
                 if (x - cx) ** 2 + (y - cy) ** 2 <= r ** 2:
+                    return payload, tip
+            elif kind == "poly":
+                bbox, ring_px = coords
+                x1, y1, x2, y2 = bbox
+                if x1 <= x <= x2 and y1 <= y <= y2 and point_in_ring(x, y, ring_px):
                     return payload, tip
         return None, None
 
