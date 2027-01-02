@@ -1050,7 +1050,6 @@ CHART_BUILDERS = [
     ("Termos frequentes", "termos_frequentes", chart_keywords),
     ("Nuvem de palavras", "nuvem_de_palavras", chart_nuvem_palavras),
     ("Periódicos e eventos", "periodicos_e_eventos", chart_top_venues),
-    ("Rede de coautoria", "rede_de_coautoria", chart_coauthorship_network),
 ]
 
 CITATION_CHART_BUILDERS = [

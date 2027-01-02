@@ -10,6 +10,21 @@ TRIAGE_LABELS = {
     "excluir": "Excluir",
 }
 
+DOC_TYPE_OPTIONS = (
+    "Artigo",
+    "Livro",
+    "Capítulo",
+    "Conferência",
+    "Evento",
+    "TCC",
+    "Dissertação",
+    "Tese",
+    "Tese/Dissertação",
+    "Relatório",
+    "Preprint",
+    "Outro",
+)
+
 
 @dataclass
 class Reference:
