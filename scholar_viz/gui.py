@@ -37,6 +37,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
+from .ai_client import (AIConfig, PROVIDERS, generate_chart_analysis,
+                        load_ai_config, save_ai_config, test_ai_connection)
 from .citations import NOMES_FORMATOS, format_single_reference, formatar_referencias
 from .dedup import deduplicate_references, find_duplicates
 from .enrich import enrich_references
@@ -47,8 +49,11 @@ from .interactive_charts import InteractiveChartCard
 from .models import TRIAGE_LABELS
 from .network_view import NetworkCanvas
 from .parsers import load_multiple_references, load_references
+from .pdf_report import generate_pdf_report
 from .project import load_project, save_project
 from .report import generate_report
+from .updater import (REPO_URL, check_for_updates, download_release_asset,
+                      get_local_git_info, perform_git_update)
 from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS, compute_stats,
                         cor, export_charts_png, set_dark_mode)
 
@@ -117,6 +122,15 @@ class ScholarVizApp(tk.Tk):
         self.png_dir = tk.StringVar()
         self.export_png = tk.BooleanVar(value=False)
         self.incluir_resumo = tk.BooleanVar(value=False)
+        self.include_ai_export = tk.BooleanVar(value=True)
+
+        self._ai_config = load_ai_config()
+        self._ai_analyses = {}       # {slug: {"text", "provider", "provider_label", "model", "generated_at"}}
+        self._ai_batch_running = False
+        self._update_info = None
+        self._last_notified_update = ""
+        self._update_timer_id = None
+        self._update_banner_visible = False
 
         # Filtros combináveis
         self.f_titulo = tk.StringVar()
@@ -165,7 +179,11 @@ class ScholarVizApp(tk.Tk):
         self._definir_icone_janela()
         self._configurar_estilo()
         self._construir_interface()
+        self._vincular_scroll_global()
         self._mostrar_estado_inicial()
+        # Verifica atualizações silenciosamente após abrir e a cada 10 minutos
+        self.after(2500, lambda: self._verificar_atualizacoes(silent=True))
+        self._agendar_checagem_atualizacoes()
 
     # ------------------------------------------------------------ ícone janela
     def _definir_icone_janela(self):
@@ -297,17 +315,95 @@ class ScholarVizApp(tk.Tk):
     def _construir_interface(self):
         self._construir_header()
 
-        body = ttk.Frame(self)
-        body.pack(side="top", fill="both", expand=True)
-        self._construir_sidebar(body)
+        # Banner discreto de notificação de atualização (oculto até detectar novidade)
+        self.update_banner = tk.Frame(self, bg="#DBEAFE", highlightbackground="#60A5FA",
+                                      highlightthickness=1, bd=0)
+        self.update_banner_lbl = tk.Label(
+            self.update_banner, text="", bg="#DBEAFE", fg="#1E3A8A",
+            font=(FONTE, 9, "bold"), anchor="w"
+        )
+        self.update_banner_lbl.pack(side="left", fill="x", expand=True, padx=(16, 8), pady=6)
+        tk.Button(
+            self.update_banner, text="✕", command=self._ocultar_banner_update,
+            bg="#DBEAFE", fg="#1E3A8A", bd=0, relief="flat", cursor="hand2",
+            font=(FONTE, 9, "bold"), padx=6
+        ).pack(side="right", padx=(2, 10))
+        ttk.Button(
+            self.update_banner, text="Ver / Atualizar",
+            command=lambda: self._abrir_dialogo_atualizacao(self._update_info)
+        ).pack(side="right", padx=(0, 6), pady=4)
 
-        main = ttk.Frame(body)
+        self._body_frame = ttk.Frame(self)
+        self._body_frame.pack(side="top", fill="both", expand=True)
+        self._construir_sidebar(self._body_frame)
+
+        main = ttk.Frame(self._body_frame)
         main.pack(side="left", fill="both", expand=True, padx=(10, 14), pady=10)
         self._construir_area_principal(main)
         self._construir_menu()
         self.bind("<Control-n>", lambda e: self._nova_janela())
         self.bind("<Control-s>", lambda e: self._salvar_projeto())
         self.bind("<Control-o>", lambda e: self._abrir_projeto())
+
+    def _vincular_scroll_global(self):
+        """Rola Sidebar, Gráficos ou Análise Avançada com a rodinha do mouse sobre qualquer widget filho."""
+        self.bind_all("<MouseWheel>", self._on_global_mousewheel, add="+")
+        self.bind_all("<Button-4>", self._on_global_mousewheel, add="+")
+        self.bind_all("<Button-5>", self._on_global_mousewheel, add="+")
+
+    def _on_global_mousewheel(self, event):
+        widget = event.widget
+        if widget is None:
+            return
+        # Ignora janelas de diálogo Toplevel e widgets com rolagem/zoom próprios
+        try:
+            top = widget.winfo_toplevel()
+        except Exception:
+            return
+        if top is not self:
+            return
+
+        w = widget
+        target_canvas = None
+        while w is not None:
+            # Preserva rolagem nativa de Text, Treeview, Listbox e zoom da Rede
+            if isinstance(w, (tk.Text, ttk.Treeview, tk.Listbox, ttk.Combobox)):
+                return
+            if hasattr(self, "network_view") and w is self.network_view:
+                return
+            if hasattr(self, "sidebar_container") and w is self.sidebar_container:
+                target_canvas = self.sidebar_canvas
+                break
+            if hasattr(self, "graficos_tab") and w is self.graficos_tab:
+                target_canvas = self.canvas_graficos
+                break
+            if hasattr(self, "adv_tab") and w is self.adv_tab:
+                target_canvas = self.canvas_adv
+                break
+            w = getattr(w, "master", None)
+
+        if target_canvas is None:
+            return
+        try:
+            lo, hi = target_canvas.yview()
+            if lo <= 0.0 and hi >= 1.0:
+                return
+            num = getattr(event, "num", None)
+            delta = getattr(event, "delta", 0)
+            if num == 4:
+                step = -3
+            elif num == 5:
+                step = 3
+            elif delta != 0:
+                if abs(delta) >= 120:
+                    step = -int(delta / 120) * 3
+                else:
+                    step = -1 if delta > 0 else 1
+            else:
+                return
+            target_canvas.yview_scroll(step, "units")
+        except tk.TclError:
+            pass
 
     # ---------------------------------------------------------------- header
     def _criar_icone_tema(self, modo_escuro: bool, size: int = 22):
@@ -498,11 +594,15 @@ class ScholarVizApp(tk.Tk):
         menu_arq.add_separator()
         menu_arq.add_command(label="Adicionar/mesclar arquivos…", command=self._adicionar_arquivos)
         menu_arq.add_command(label="Exportar recorte (.bib/.ris/.csv/.xlsx)…", command=self._exportar_dataset)
+        menu_arq.add_command(label="Exportar relatório PDF…", command=self._exportar_pdf)
         menu_arq.add_separator()
         menu_arq.add_command(label="Sair", command=self.destroy)
         menubar.add_cascade(label="Arquivo", menu=menu_arq)
 
         menu_ferr = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
+        menu_ferr.add_command(label="Configurar IA (API key)…", command=self._abrir_config_ia)
+        menu_ferr.add_command(label="Analisar todos os gráficos com IA", command=self._analisar_todos_com_ia)
+        menu_ferr.add_separator()
         menu_ferr.add_command(label="Detectar e mesclar duplicatas…", command=self._abrir_dedup_dialog)
         menu_ferr.add_command(label="Enriquecer metadados (OpenAlex/CrossRef)…", command=self._enriquecer_online)
         menu_ferr.add_separator()
@@ -511,6 +611,8 @@ class ScholarVizApp(tk.Tk):
 
         menu_ajuda = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
         menu_ajuda.add_command(label="Manual", command=self._abrir_manual)
+        menu_ajuda.add_command(label="Atualização", command=lambda: self._verificar_atualizacoes(silent=False))
+        menu_ajuda.add_separator()
         menu_ajuda.add_command(label="Sobre", command=self._mostrar_sobre)
         menubar.add_cascade(label="Ajuda", menu=menu_ajuda)
         self.config(menu=menubar)
@@ -522,17 +624,65 @@ class ScholarVizApp(tk.Tk):
             subprocess.Popen([sys.executable, os.path.abspath(sys.argv[0])])
 
     def _abrir_manual(self):
-        webbrowser.open("https://github.com/moisescostapinto/scholar-viz#readme")
+        webbrowser.open(f"{REPO_URL}#readme")
 
     def _mostrar_sobre(self):
-        messagebox.showinfo(
-            "Sobre o Scholar Viz",
-            f"Scholar Viz: Versão Beta\nVersão {__version__}\n\n"
-            "Análise bibliométrica interativa para bibliotecas do "
-            "Google Acadêmico, Zotero e Mendeley.\n\n"
-            "Offline-first com enriquecimento opcional via OpenAlex/CrossRef.\n"
-            "Contribuído por: Moisés Costa Pinto (@moisescostapinto)\nLicença: MIT",
-            parent=self)
+        dlg = tk.Toplevel(self)
+        dlg.title("Sobre o Scholar Viz")
+        dlg.geometry("470x340")
+        dlg.resizable(False, False)
+        dlg.configure(bg=cor("card"))
+        dlg.transient(self)
+        dlg.grab_set()
+
+        topo = tk.Frame(dlg, bg=cor("cabecalho_inicio"))
+        topo.pack(fill="x")
+        logo = self._carregar_png_redimensionado(_asset_path("brand", "scholar-viz-simbolo-branco.png"), 42)
+        if logo is not None:
+            lbl_logo = tk.Label(topo, image=logo, bg=cor("cabecalho_inicio"))
+            lbl_logo.image = logo
+            lbl_logo.pack(side="left", padx=(18, 10), pady=14)
+        tit_box = tk.Frame(topo, bg=cor("cabecalho_inicio"))
+        tit_box.pack(side="left", pady=12)
+        tk.Label(tit_box, text="Scholar Viz", bg=cor("cabecalho_inicio"), fg="#FFFFFF",
+                 font=(FONTE_TITULO, 15, "bold")).pack(anchor="w")
+        tk.Label(tit_box, text=f"Versão {__version__} (Beta)", bg=cor("cabecalho_inicio"),
+                 fg="#DBEAFE", font=(FONTE, 9)).pack(anchor="w")
+
+        corpo = tk.Frame(dlg, bg=cor("card"))
+        corpo.pack(fill="both", expand=True, padx=20, pady=16)
+        tk.Label(
+            corpo,
+            text=(
+                "Análise bibliométrica interativa para bibliotecas do\n"
+                "Google Acadêmico, Zotero e Mendeley.\n\n"
+                "Offline-first com enriquecimento opcional (OpenAlex/CrossRef)\n"
+                "e análises contextuais opcionais por IA (API key)."
+            ),
+            bg=cor("card"), fg=cor("texto"), font=(FONTE, 9), justify="left"
+        ).pack(anchor="w", pady=(0, 12))
+
+        link_row = tk.Frame(corpo, bg=cor("card"))
+        link_row.pack(anchor="w", pady=(0, 10))
+        tk.Label(link_row, text="Repositório GitHub:", bg=cor("card"),
+                 fg=cor("texto_suave"), font=(FONTE, 9, "bold")).pack(side="left", padx=(0, 6))
+        link = tk.Label(
+            link_row, text=REPO_URL, bg=cor("card"), fg=cor("primaria"),
+            font=(FONTE, 9, "underline"), cursor="hand2"
+        )
+        link.pack(side="left")
+        link.bind("<Button-1>", lambda _e: webbrowser.open(REPO_URL))
+
+        tk.Label(
+            corpo,
+            text="Contribuído por: Moisés Costa Pinto (@moisescostapinto)\nLicença: MIT",
+            bg=cor("card"), fg=cor("texto_suave"), font=(FONTE, 8), justify="left"
+        ).pack(anchor="w", pady=(4, 14))
+
+        bar = tk.Frame(corpo, bg=cor("card"))
+        bar.pack(fill="x", side="bottom")
+        ttk.Button(bar, text="Fechar", style="Primary.TButton", command=dlg.destroy).pack(side="right")
+        ttk.Button(bar, text="Abrir GitHub", command=lambda: webbrowser.open(REPO_URL)).pack(side="right", padx=(0, 6))
 
     # ------------------------------------------------------------------ tema
     def _aplicar_tema(self):
@@ -554,6 +704,11 @@ class ScholarVizApp(tk.Tk):
         self.detail_meta.configure(bg=cor("card"), fg=cor("texto_suave"))
         self.detail_abstract.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
         self.detail_notes.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
+        if hasattr(self, "update_banner"):
+            ub_bg = "#1E3A8A" if self.escuro else "#DBEAFE"
+            ub_fg = "#EFF6FF" if self.escuro else "#1E3A8A"
+            self.update_banner.configure(bg=ub_bg, highlightbackground="#60A5FA")
+            self.update_banner_lbl.configure(bg=ub_bg, fg=ub_fg)
 
         self._configurar_tags_tabela()
 
@@ -597,6 +752,7 @@ class ScholarVizApp(tk.Tk):
         container = ttk.Frame(parent, width=308)
         container.pack(side="left", fill="y", padx=(12, 0), pady=10)
         container.pack_propagate(False)
+        self.sidebar_container = container
         canvas = tk.Canvas(container, bg=cor("painel"), highlightthickness=0)
         scroll = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scroll.set)
@@ -609,7 +765,7 @@ class ScholarVizApp(tk.Tk):
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(item, width=e.width))
 
-        # Bloco 1: Fonte de dados
+        # Bloco 1: Fonte de dados (com "Gerar visualizações" em destaque azul)
         c1 = self._novo_card_sidebar(inner, "1. Fonte de dados")
         ttk.Label(c1, text="Um ou mais arquivos (.bib, .ris, .csv, .txt, .xlsx)",
                   style="CardMuted.TLabel").pack(anchor="w")
@@ -621,13 +777,15 @@ class ScholarVizApp(tk.Tk):
         ttk.Button(row_btn1, text="+ Mesclar", command=self._adicionar_arquivos).pack(
             side="left", padx=(0, 0))
         row_btn2 = ttk.Frame(c1, style="Card.TFrame")
-        row_btn2.pack(fill="x", pady=(5, 0))
+        row_btn2.pack(fill="x", pady=(5, 6))
         ttk.Button(row_btn2, text="Deduplicar", command=self._abrir_dedup_dialog).pack(
             side="left", fill="x", expand=True, padx=(0, 4))
         ttk.Button(row_btn2, text="Enriquecer ↗", command=self._enriquecer_online).pack(
             side="left")
+        ttk.Button(c1, text="Gerar visualizações", style="Primary.TButton",
+                   command=self._generate).pack(fill="x", pady=(2, 0))
 
-        # Bloco 2: Saída e exportações
+        # Bloco 2: Saída e exportações (HTML, PNG, PDF, citações, recorte e IA)
         c2 = self._novo_card_sidebar(inner, "2. Saída e exportações")
         ttk.Label(c2, text="Relatório HTML interativo (offline)",
                   style="CardMuted.TLabel").pack(anchor="w")
@@ -643,37 +801,26 @@ class ScholarVizApp(tk.Tk):
         self.png_entry.pack(fill="x", pady=(3, 4))
         self.png_button = ttk.Button(c2, text="Escolher pasta…",
                                      command=self._choose_png_dir, state="disabled")
-        self.png_button.pack(fill="x")
+        self.png_button.pack(fill="x", pady=(0, 7))
+        ttk.Checkbutton(c2, text="Incluir análises de IA (HTML/PDF)",
+                        variable=self.include_ai_export).pack(anchor="w", pady=(0, 6))
+        ttk.Button(c2, text="Exportar citações (ABNT, APA…)",
+                   style="Secondary.TButton",
+                   command=self._exportar_citacoes).pack(fill="x", pady=(0, 5))
+        ttk.Button(c2, text="Exportar recorte (.bib/.ris/.csv/.xlsx)",
+                   command=self._exportar_dataset).pack(fill="x", pady=(0, 5))
+        ttk.Button(c2, text="Exportar relatório PDF…",
+                   command=self._exportar_pdf).pack(fill="x", pady=(0, 5))
+        ttk.Button(c2, text="Conectar IA (API key)…",
+                   command=self._abrir_config_ia).pack(fill="x")
 
         # Bloco 3: Filtros combináveis
         self.filtros_badge = tk.StringVar(value="")
         c3 = self._novo_card_sidebar(inner, "3. Filtros", badge_var=self.filtros_badge)
         self._construir_filtros(c3)
 
-        # CTAs principais
-        ttk.Button(inner, text="Gerar visualizações", style="Primary.TButton",
-                   command=self._generate).pack(fill="x", padx=(2, 6), pady=(2, 5))
-        ttk.Button(inner, text="Exportar citações (ABNT, APA…)",
-                   style="Secondary.TButton",
-                   command=self._exportar_citacoes).pack(fill="x", padx=(2, 6), pady=(0, 5))
-        ttk.Button(inner, text="Exportar recorte (.bib/.ris/.csv/.xlsx)",
-                   command=self._exportar_dataset).pack(fill="x", padx=(2, 6), pady=(0, 6))
-
         self.status = ttk.Label(inner, text="", style="Status.TLabel", wraplength=274)
         self.status.pack(anchor="w", padx=(4, 6), pady=(2, 8))
-
-        def rolar(e):
-            para_cima = (getattr(e, "num", None) == 4) or (getattr(e, "delta", 0) > 0)
-            canvas.yview_scroll(-1 if para_cima else 1, "units")
-
-        def _vincular(widget):
-            widget.bind("<MouseWheel>", rolar)
-            widget.bind("<Button-4>", rolar)
-            widget.bind("<Button-5>", rolar)
-            for filho in widget.winfo_children():
-                _vincular(filho)
-
-        _vincular(canvas)
 
     # ---------------------------------------------------------------- filtros
     def _construir_filtros(self, parent):
@@ -956,8 +1103,17 @@ class ScholarVizApp(tk.Tk):
                 "periodicos_e_eventos", "mais_citadas", "rede_de_coautoria",
                 "evolucao_tematica", "heatmap_autor_ano", "coocorrencia_palavras",
             }
+            allow_all_opt = (slug == "publicacoes_por_ano")
+            allow_txt = (slug == "nuvem_de_palavras")
             allow_log = slug in {"mais_citadas", "citacoes_vs_ano"}
-            default_n = 6 if slug == "evolucao_tematica" else (15 if slug in ("termos_frequentes", "rede_de_coautoria", "coocorrencia_palavras") else 10)
+            if slug == "publicacoes_por_ano":
+                default_n = "Tudo"
+            elif slug == "evolucao_tematica":
+                default_n = 6
+            elif slug in ("termos_frequentes", "rede_de_coautoria", "coocorrencia_palavras"):
+                default_n = 15
+            else:
+                default_n = 10
             card = InteractiveChartCard(
                 container,
                 title=title,
@@ -967,12 +1123,16 @@ class ScholarVizApp(tk.Tk):
                 on_cross_filter=self._aplicar_cross_filter,
                 on_select_ref=self._selecionar_ref_por_grafico,
                 allow_top_n=allow_top,
+                allow_all_option=allow_all_opt,
                 allow_log=allow_log,
+                allow_export_txt=allow_txt,
                 default_top_n=default_n,
                 incluir_resumo=inc_resumo,
                 font_title=FONTE_TITULO,
                 font_ui=FONTE,
                 on_status=lambda msg: self.status.config(text=msg),
+                ai_entry=self._ai_analyses.get(slug),
+                on_request_ai=self._analisar_grafico_com_ia,
             )
             if card.has_data():
                 card.pack(fill="x", padx=6, pady=(0, 12))
@@ -1072,10 +1232,443 @@ class ScholarVizApp(tk.Tk):
                 messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
                 return
             path = os.path.join(self._temp_dir, "relatorio_interativo.html")
-            generate_report(self._filtradas_atuais or self._refs, path,
-                            source_name=os.path.basename(self._source_files[0]) if self._source_files else "Biblioteca")
+            generate_report(
+                self._filtradas_atuais or self._refs,
+                path,
+                source_name=os.path.basename(self._source_files[0]) if self._source_files else "Biblioteca",
+                ai_analyses=self._ai_analyses,
+                include_ai=bool(self.include_ai_export.get()),
+            )
             self._last_report_path = path
         webbrowser.open("file://" + os.path.abspath(path))
+
+    # --------------------------------------------------------- exportação PDF
+    def _exportar_pdf(self):
+        alvo = self._filtradas_atuais or self._refs
+        if not alvo:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca antes de exportar o PDF.", parent=self)
+            return
+        sugestao = "scholar_viz_relatorio.pdf"
+        if self._source_files:
+            base = os.path.splitext(os.path.basename(self._source_files[0]))[0]
+            sugestao = f"{base}_relatorio.pdf"
+        path = filedialog.asksaveasfilename(
+            title="Exportar relatório em PDF",
+            defaultextension=".pdf",
+            initialfile=sugestao,
+            filetypes=[("Documento PDF", "*.pdf")],
+        )
+        if not path:
+            return
+        source_label = ", ".join(os.path.basename(p) for p in self._source_files) or "Biblioteca"
+        filtros_txt = [lbl for _k, lbl in self._filtros_ativos_lista()]
+        inc_ai = bool(self.include_ai_export.get())
+        inc_res = bool(self.incluir_resumo.get())
+        ai_snap = dict(self._ai_analyses)
+        self.status.config(text="Gerando relatório PDF multipágina…")
+
+        def worker():
+            try:
+                generate_pdf_report(
+                    alvo,
+                    path,
+                    source_name=source_label,
+                    ai_analyses=ai_snap,
+                    include_ai=inc_ai,
+                    include_advanced=True,
+                    incluir_resumo=inc_res,
+                    active_filters=filtros_txt,
+                )
+                self.after(0, self._on_pdf_saved, path)
+            except Exception as exc:
+                self.after(0, self._on_error, exc)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_pdf_saved(self, path: str):
+        self.status.config(text=f"Relatório PDF salvo: {os.path.basename(path)}")
+        if messagebox.askyesno(
+            "PDF exportado",
+            f"Relatório PDF gerado com sucesso em:\n{path}\n\nDeseja abrir o arquivo agora?",
+            parent=self,
+        ):
+            webbrowser.open("file://" + os.path.abspath(path))
+
+    # ------------------------------------------------------------ IA (API key)
+    def _abrir_config_ia(self, on_saved=None):
+        dlg = tk.Toplevel(self)
+        dlg.title("Configurar IA (API key)")
+        dlg.geometry("560x470")
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+        dlg.grab_set()
+
+        card = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"),
+                        highlightthickness=1, bd=0)
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        ttk.Label(card, text="Conectar provedor de IA", style="Secao.TLabel").pack(
+            anchor="w", padx=16, pady=(14, 2))
+        ttk.Label(
+            card,
+            text="Escolha seu provedor e informe a API key para gerar interpretações contextuais "
+                 "embaixo de cada gráfico (exportáveis para HTML e PDF).",
+            style="CardMuted.TLabel", wraplength=490
+        ).pack(anchor="w", padx=16, pady=(0, 12))
+
+        form = ttk.Frame(card, style="Card.TFrame")
+        form.pack(fill="x", padx=16)
+
+        prov_keys = list(PROVIDERS.keys())
+        prov_labels = [PROVIDERS[k]["label"] for k in prov_keys]
+        label_to_key = {PROVIDERS[k]["label"]: k for k in prov_keys}
+
+        var_prov = tk.StringVar(value=PROVIDERS.get(self._ai_config.provider, PROVIDERS["openai"])["label"])
+        var_model = tk.StringVar(value=self._ai_config.model)
+        var_key = tk.StringVar(value=self._ai_config.api_key)
+        var_url = tk.StringVar(value=self._ai_config.base_url or PROVIDERS.get(self._ai_config.provider, PROVIDERS["openai"])["base_url"])
+        var_remember = tk.BooleanVar(value=bool(self._ai_config.remember_key))
+        var_show = tk.BooleanVar(value=False)
+
+        ttk.Label(form, text="Provedor", style="CardMuted.TLabel").pack(anchor="w")
+        cb_prov = ttk.Combobox(form, textvariable=var_prov, values=prov_labels, state="readonly")
+        cb_prov.pack(fill="x", pady=(2, 8))
+
+        ttk.Label(form, text="Modelo", style="CardMuted.TLabel").pack(anchor="w")
+        cb_model = ttk.Combobox(form, textvariable=var_model,
+                                values=PROVIDERS.get(self._ai_config.provider, PROVIDERS["openai"])["models"])
+        cb_model.pack(fill="x", pady=(2, 8))
+
+        ttk.Label(form, text="API Key", style="CardMuted.TLabel").pack(anchor="w")
+        key_row = ttk.Frame(form, style="Card.TFrame")
+        key_row.pack(fill="x", pady=(2, 8))
+        ent_key = ttk.Entry(key_row, textvariable=var_key, show="•")
+        ent_key.pack(side="left", fill="x", expand=True)
+        ttk.Checkbutton(
+            key_row, text="Mostrar", variable=var_show,
+            command=lambda: ent_key.config(show="" if var_show.get() else "•")
+        ).pack(side="left", padx=(8, 0))
+
+        ttk.Label(form, text="Endpoint / Base URL (opcional para provedores padrão)",
+                  style="CardMuted.TLabel").pack(anchor="w")
+        ttk.Entry(form, textvariable=var_url).pack(fill="x", pady=(2, 8))
+
+        ttk.Checkbutton(
+            form,
+            text="Lembrar chave neste computador (~/.config/scholar-viz, permissão 0600)",
+            variable=var_remember,
+        ).pack(anchor="w", pady=(2, 6))
+
+        ttk.Label(
+            form,
+            text="Segurança: sua chave de API nunca é salva em projetos .sviz, HTML ou PDF.",
+            style="CardMuted.TLabel", wraplength=480
+        ).pack(anchor="w", pady=(0, 8))
+
+        status_lbl = tk.Label(card, text="", bg=cor("card"), fg=cor("texto_suave"),
+                              font=(FONTE, 8, "bold"), wraplength=490, justify="left")
+        status_lbl.pack(anchor="w", padx=16, pady=(2, 8))
+
+        def _on_prov_change(_e=None):
+            pk = label_to_key.get(var_prov.get(), "openai")
+            spec = PROVIDERS[pk]
+            cb_model["values"] = spec["models"]
+            var_model.set(spec["default_model"])
+            var_url.set(spec["base_url"])
+
+        cb_prov.bind("<<ComboboxSelected>>", _on_prov_change)
+
+        def _build_cfg():
+            pk = label_to_key.get(var_prov.get(), "openai")
+            return AIConfig(
+                provider=pk,
+                model=var_model.get().strip(),
+                api_key=var_key.get().strip(),
+                base_url=var_url.get().strip(),
+                remember_key=bool(var_remember.get()),
+            )
+
+        def _testar():
+            cfg = _build_cfg()
+            status_lbl.config(text="Testando conexão…", fg=cor("texto_suave"))
+            def wk():
+                try:
+                    resp = test_ai_connection(cfg)
+                    self.after(0, lambda: status_lbl.config(
+                        text=f"Sucesso: {resp[:100]}", fg="#0D9488"))
+                except Exception as exc:
+                    self.after(0, lambda e=exc: status_lbl.config(
+                        text=f"Falha: {e}", fg="#DC2626"))
+            threading.Thread(target=wk, daemon=True).start()
+
+        def _salvar():
+            cfg = _build_cfg()
+            self._ai_config = cfg
+            save_ai_config(cfg)
+            self.status.config(text=f"IA configurada: {cfg.provider_label()} ({cfg.model})")
+            dlg.destroy()
+            if on_saved:
+                on_saved()
+
+        bar = ttk.Frame(card, style="Card.TFrame")
+        bar.pack(fill="x", side="bottom", padx=16, pady=(0, 14))
+        ttk.Button(bar, text="Salvar", style="Primary.TButton", command=_salvar).pack(side="right")
+        ttk.Button(bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, text="Testar conexão", command=_testar).pack(side="left")
+
+    def _analisar_grafico_com_ia(self, card: InteractiveChartCard):
+        if not self._ai_config.is_ready():
+            self._abrir_config_ia(on_saved=lambda: self._analisar_grafico_com_ia(card))
+            return
+        refs = list(card.refs)
+        stats = compute_stats(refs)
+        slug = card.slug
+        title = card.title_text
+        top_n = card.get_current_top_n()
+        inc_res = bool(self.incluir_resumo.get())
+        cfg = self._ai_config
+
+        card.set_ai_loading(True)
+        self.status.config(text=f"Gerando análise por IA para '{title}'…")
+
+        def worker():
+            try:
+                entry = generate_chart_analysis(
+                    cfg, slug, title, refs, stats, top_n=top_n, incluir_resumo=inc_res
+                )
+                self.after(0, self._on_chart_ai_done, card, slug, entry)
+            except Exception as exc:
+                self.after(0, self._on_chart_ai_error, card, title, exc)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_chart_ai_done(self, card: InteractiveChartCard, slug: str, entry: dict):
+        self._ai_analyses[slug] = entry
+        try:
+            if card.winfo_exists():
+                card.set_ai_analysis(entry)
+        except tk.TclError:
+            pass
+        self.status.config(text=f"Análise por IA concluída ({entry.get('provider_label', 'IA')}).")
+
+    def _on_chart_ai_error(self, card: InteractiveChartCard, title: str, exc: Exception):
+        try:
+            if card.winfo_exists():
+                card.set_ai_error(str(exc))
+        except tk.TclError:
+            pass
+        self.status.config(text=f"Falha na IA em '{title}'.")
+
+    def _analisar_todos_com_ia(self):
+        if not self._refs:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
+            return
+        if not self._ai_config.is_ready():
+            self._abrir_config_ia(on_saved=self._analisar_todos_com_ia)
+            return
+        if self._ai_batch_running:
+            messagebox.showinfo("Em andamento", "Já existe uma análise em lote em execução.", parent=self)
+            return
+        # Garante que os cards da aba avançada também existam caso queira atualizar ao vivo
+        if self._adv_dirty:
+            self._renderizar_aba_avancada()
+        cards = list(self._chart_widgets) + list(self._adv_widgets)
+        if not cards:
+            return
+        cfg = self._ai_config
+        refs = list(self._filtradas_atuais or self._refs)
+        stats = compute_stats(refs)
+        inc_res = bool(self.incluir_resumo.get())
+        self._ai_batch_running = True
+        for c in cards:
+            try:
+                c.set_ai_loading(True)
+            except tk.TclError:
+                pass
+        self.status.config(text=f"Analisando 0/{len(cards)} gráficos com {cfg.provider_label()}…")
+
+        def worker():
+            ok_count = 0
+            err_count = 0
+            for idx, c in enumerate(cards, start=1):
+                try:
+                    entry = generate_chart_analysis(
+                        cfg, c.slug, c.title_text, refs, stats,
+                        top_n=c.get_current_top_n(), incluir_resumo=inc_res,
+                    )
+                    self.after(0, self._on_chart_ai_done, c, c.slug, entry)
+                    ok_count += 1
+                except Exception as exc:
+                    self.after(0, self._on_chart_ai_error, c, c.title_text, exc)
+                    err_count += 1
+                self.after(0, lambda i=idx, tot=len(cards): self.status.config(
+                    text=f"Analisando {i}/{tot} gráficos com {cfg.provider_label()}…"
+                ))
+            def _finish():
+                self._ai_batch_running = False
+                self.status.config(
+                    text=f"Análise em lote finalizada: {ok_count} concluído(s), {err_count} falha(s)."
+                )
+            self.after(0, _finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    # ------------------------------------------------------------ atualização
+    def _agendar_checagem_atualizacoes(self):
+        if self._update_timer_id is not None:
+            try:
+                self.after_cancel(self._update_timer_id)
+            except tk.TclError:
+                pass
+        self._update_timer_id = self.after(
+            600_000, self._ciclo_checagem_atualizacoes
+        )
+
+    def _ciclo_checagem_atualizacoes(self):
+        self._verificar_atualizacoes(silent=True)
+        self._agendar_checagem_atualizacoes()
+
+    def _verificar_atualizacoes(self, silent: bool = True):
+        def worker():
+            info = check_for_updates(__version__, manual=not silent)
+            try:
+                self.after(0, self._on_update_checked, info, silent)
+            except (RuntimeError, tk.TclError):
+                pass
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_checked(self, info: dict, silent: bool):
+        self._update_info = info
+        if silent:
+            if info.get("error") or not info.get("has_update"):
+                return
+            token = info.get("latest_version") if info.get("update_kind") == "release" else info.get("remote_sha")
+            if token and token == self._last_notified_update:
+                return
+            self._last_notified_update = token or ""
+            self._mostrar_banner_update(info)
+        else:
+            self._abrir_dialogo_atualizacao(info)
+
+    def _mostrar_banner_update(self, info: dict):
+        if info.get("update_kind") == "release":
+            msg = f"Nova versão disponível: v{info['latest_version']} (você está na v{__version__})."
+        else:
+            short = (info.get("remote_sha") or "")[:7]
+            desc = (info.get("remote_message") or "Atualização enviada ao repositório")[:70]
+            msg = f"Nova atualização no repositório ({short}): {desc}"
+        ub_bg = "#1E3A8A" if self.escuro else "#DBEAFE"
+        ub_fg = "#EFF6FF" if self.escuro else "#1E3A8A"
+        self.update_banner.configure(bg=ub_bg, highlightbackground="#60A5FA")
+        self.update_banner_lbl.configure(text=msg, bg=ub_bg, fg=ub_fg)
+        if not self._update_banner_visible:
+            self.update_banner.pack(side="top", fill="x", before=self._body_frame)
+            self._update_banner_visible = True
+
+    def _ocultar_banner_update(self):
+        if self._update_banner_visible:
+            self.update_banner.pack_forget()
+            self._update_banner_visible = False
+
+    def _abrir_dialogo_atualizacao(self, info: dict | None):
+        if info is None:
+            self._verificar_atualizacoes(silent=False)
+            return
+        dlg = tk.Toplevel(self)
+        dlg.title("Atualização do Scholar Viz")
+        dlg.geometry("540x360")
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+        dlg.grab_set()
+
+        card = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"),
+                        highlightthickness=1, bd=0)
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        git_info = get_local_git_info()
+        local_line = f"Versão instalada: v{__version__}"
+        if git_info.get("is_git_repo"):
+            local_line += f" (commit {git_info.get('short_sha', '')} · {git_info.get('branch', '')})"
+
+        if info.get("error"):
+            titulo = "Não foi possível verificar atualizações"
+            detalhe = f"Erro de conexão: {info['error']}"
+        elif info.get("has_update") and info.get("update_kind") == "release":
+            titulo = f"Nova versão disponível: v{info['latest_version']}"
+            detalhe = info.get("release_notes") or "Uma nova release foi publicada no GitHub."
+        elif info.get("has_update") and info.get("update_kind") == "commit":
+            short = (info.get("remote_sha") or "")[:7]
+            titulo = f"Nova atualização disponível no repositório ({short})"
+            detalhe = (
+                f"Último envio em main ({info.get('remote_date', '')}):\n"
+                f"{info.get('remote_message', '')}"
+            )
+        else:
+            titulo = "Seu Scholar Viz está atualizado"
+            rem = (info.get("remote_sha") or "")[:7]
+            detalhe = "Nenhuma nova versão ou commit pendente em main."
+            if rem:
+                detalhe += f"\nÚltimo commit verificado: {rem}"
+
+        ttk.Label(card, text=titulo, style="Secao.TLabel").pack(anchor="w", padx=16, pady=(14, 4))
+        ttk.Label(card, text=local_line, style="CardMuted.TLabel").pack(anchor="w", padx=16, pady=(0, 8))
+
+        box = tk.Text(card, height=8, wrap="word", font=(FONTE, 9),
+                      bg=cor("painel"), fg=cor("texto"), bd=0, padx=10, pady=8)
+        box.insert("1.0", detalhe)
+        box.config(state="disabled")
+        box.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        bar = ttk.Frame(card, style="Card.TFrame")
+        bar.pack(fill="x", padx=16, pady=(0, 14))
+        ttk.Button(bar, text="Fechar", command=dlg.destroy).pack(side="right")
+        ttk.Button(bar, text="Abrir no GitHub",
+                   command=lambda: webbrowser.open(info.get("release_url") or REPO_URL)).pack(side="right", padx=(0, 6))
+
+        if info.get("has_update"):
+            if info.get("is_git_repo") and info.get("update_kind") == "commit":
+                def _atualizar_git():
+                    if not messagebox.askyesno(
+                        "Confirmar atualização",
+                        "O Scholar Viz executará 'git pull --ff-only origin main' para atualizar o programa.\nDeseja continuar?",
+                        parent=dlg,
+                    ):
+                        return
+                    ok, msg = perform_git_update(info["repo_dir"])
+                    if ok:
+                        self._ocultar_banner_update()
+                        if messagebox.askyesno(
+                            "Atualizado!",
+                            f"Programa atualizado com sucesso:\n{msg}\n\nReiniciar o Scholar Viz agora?",
+                            parent=dlg,
+                        ):
+                            dlg.destroy()
+                            self._nova_janela()
+                            self.destroy()
+                    else:
+                        messagebox.showwarning("Atualização não aplicada", msg, parent=dlg)
+                ttk.Button(bar, text="Atualizar agora (Git)", style="Primary.TButton",
+                           command=_atualizar_git).pack(side="left")
+            elif info.get("download_url"):
+                def _baixar():
+                    fname = os.path.basename(info["download_url"]) or "ScholarViz_update"
+                    dest = filedialog.asksaveasfilename(
+                        parent=dlg, title="Salvar atualização", initialfile=fname
+                    )
+                    if not dest:
+                        return
+                    try:
+                        download_release_asset(info["download_url"], dest)
+                        messagebox.showinfo("Download concluído", f"Arquivo salvo em:\n{dest}", parent=dlg)
+                    except Exception as exc:
+                        messagebox.showerror("Erro no download", str(exc), parent=dlg)
+                ttk.Button(bar, text="Baixar atualização", style="Primary.TButton",
+                           command=_baixar).pack(side="left")
+        else:
+            def _recheck():
+                dlg.destroy()
+                self._verificar_atualizacoes(silent=False)
+            ttk.Button(bar, text="Verificar novamente", command=_recheck).pack(side="left")
 
     # ------------------------------------------------------------ projetos .sviz
     def _salvar_projeto(self):
@@ -1097,9 +1690,13 @@ class ScholarVizApp(tk.Tk):
             "venue": self.f_venue.get(), "doc_type": self.f_doc_type.get(),
             "language": self.f_language.get(), "triage": self.f_triage.get(),
         }
-        settings = {"escuro": self.escuro, "incluir_resumo": self.incluir_resumo.get()}
+        settings = {
+            "escuro": self.escuro,
+            "incluir_resumo": self.incluir_resumo.get(),
+            "include_ai_export": self.include_ai_export.get(),
+        }
         save_project(path, self._refs, filters=filtros, settings=settings,
-                     source_files=self._source_files)
+                     source_files=self._source_files, ai_analyses=self._ai_analyses)
         self.status.config(text=f"Projeto salvo: {os.path.basename(path)}")
 
     def _abrir_projeto(self):
@@ -1131,6 +1728,8 @@ class ScholarVizApp(tk.Tk):
         self.f_language.set(f.get("language", "Todos"))
         self.f_triage.set(f.get("triage", "Todos"))
         self.incluir_resumo.set(bool(proj["settings"].get("incluir_resumo", False)))
+        self.include_ai_export.set(bool(proj["settings"].get("include_ai_export", True)))
+        self._ai_analyses = dict(proj.get("ai_analyses") or {})
         want_dark = bool(proj["settings"].get("escuro", self.escuro))
         if want_dark != self.escuro:
             self.escuro = want_dark
@@ -1332,10 +1931,18 @@ class ScholarVizApp(tk.Tk):
         self.status.config(text="Carregando dados e gerando relatório…")
         self.update_idletasks()
 
+        inc_ai = bool(self.include_ai_export.get())
+        ai_snap = dict(self._ai_analyses)
+
         def work():
             try:
                 refs = load_multiple_references(paths) if len(paths) > 1 else load_references(paths[0])
-                generate_report(refs, output, source_name=", ".join(os.path.basename(p) for p in paths))
+                generate_report(
+                    refs, output,
+                    source_name=", ".join(os.path.basename(p) for p in paths),
+                    ai_analyses=ai_snap,
+                    include_ai=inc_ai,
+                )
                 pngs = export_charts_png(refs, png_folder, include_advanced=True) if png_folder else []
                 self.after(0, self._on_carregado, paths, refs, output, len(pngs))
             except Exception as exc:
@@ -1430,9 +2037,6 @@ class ScholarVizApp(tk.Tk):
         win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=max(e.width, 620)))
-        canvas.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
-        canvas.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
-        canvas.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
         return tab, canvas, inner
 
     def _construir_aba_graficos(self, notebook):

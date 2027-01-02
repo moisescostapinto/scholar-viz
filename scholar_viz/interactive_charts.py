@@ -5,13 +5,16 @@ de áreas clicáveis (hit-testing em coordenadas de pixels) para garantir:
 - Hover tooltip com valor exato, % do total e contexto em QUALQUER sistema
   (mesmo sem o pacote python3-pil.imagetk instalado)
 - Cross-filtering por clique (ano, autor, periódico, palavra-chave, artigo ou
-  célula autor × ano)
-- Controles no cabeçalho: Top N, escala Linear/Log, Tela cheia (com zoom) e
-  Baixar PNG (150 DPI)
+  célula autor x ano)
+- Controles no cabeçalho: Top N (com opção "Tudo" em Publicações por ano),
+  escala Linear/Log, Tela cheia (com zoom), Baixar PNG (150 DPI) e Exportar
+  .txt (na Nuvem de palavras, formato "palavra, numero")
+- Bloco de Análise por IA embaixo de cada gráfico com botão "Analisar com IA",
+  "Copiar texto" e truncamento em 3 linhas com "Leia mais" / "Mostrar menos"
 """
 import io
-import math
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog, ttk
 
 import matplotlib.pyplot as plt
@@ -22,7 +25,31 @@ try:
 except Exception:
     _HAS_TKAGG = False
 
-from .visualize import cor, dark_mode_ativo
+from .visualize import cor, dark_mode_ativo, get_word_frequencies
+
+
+def _wrap_text_lines(text: str, font_obj: tkfont.Font, max_px: int) -> list[str]:
+    """Quebra o texto em linhas reais conforme a largura em pixels da fonte."""
+    max_px = max(max_px, 220)
+    lines = []
+    for raw_para in (text or "").splitlines():
+        para = raw_para.strip()
+        if not para:
+            lines.append("")
+            continue
+        words = para.split()
+        cur = ""
+        for w in words:
+            cand = w if not cur else f"{cur} {w}"
+            if font_obj.measure(cand) <= max_px:
+                cur = cand
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = w
+        if cur:
+            lines.append(cur)
+    return lines
 
 
 class InteractiveChartCard(tk.Frame):
@@ -36,12 +63,16 @@ class InteractiveChartCard(tk.Frame):
         on_cross_filter=None,
         on_select_ref=None,
         allow_top_n: bool = True,
+        allow_all_option: bool = False,
         allow_log: bool = False,
-        default_top_n: int = 10,
+        allow_export_txt: bool = False,
+        default_top_n: int | str = 10,
         incluir_resumo: bool = False,
         font_title: str = "Plus Jakarta Sans",
         font_ui: str = "DM Sans",
         on_status=None,
+        ai_entry: dict | None = None,
+        on_request_ai=None,
     ):
         super().__init__(parent, bg=cor("card"), highlightbackground=cor("grade"),
                          highlightthickness=1, bd=0)
@@ -52,11 +83,21 @@ class InteractiveChartCard(tk.Frame):
         self.on_cross_filter = on_cross_filter
         self.on_select_ref = on_select_ref
         self.allow_top_n = allow_top_n
+        self.allow_all_option = allow_all_option
         self.allow_log = allow_log
+        self.allow_export_txt = allow_export_txt
         self.incluir_resumo = incluir_resumo
         self.font_title = font_title
         self.font_ui = font_ui
         self.on_status = on_status
+        self.on_request_ai = on_request_ai
+
+        self._ai_entry = dict(ai_entry) if ai_entry else None
+        self._ai_loading = False
+        self._ai_error = ""
+        self._ai_expanded = False
+        self._ai_last_width = 760
+        self._copy_reset_job = None
 
         self.top_n_var = tk.StringVar(value=str(default_top_n))
         self.log_var = tk.BooleanVar(value=False)
@@ -70,8 +111,10 @@ class InteractiveChartCard(tk.Frame):
         self._hint_lbl = None
         self._body = None
 
+        self._ai_font = tkfont.Font(family=self.font_ui, size=9)
         self._build_chrome()
         self.render()
+        self._refresh_ai_panel()
 
     def _build_chrome(self):
         self.cab = tk.Frame(self, bg=cor("card"))
@@ -89,9 +132,10 @@ class InteractiveChartCard(tk.Frame):
         if self.allow_top_n:
             tk.Label(controls, text="Top:", bg=cor("card"), fg=cor("texto_suave"),
                      font=(self.font_ui, 8)).pack(side="left", padx=(0, 3))
+            vals = ("Tudo", "5", "10", "15", "20") if self.allow_all_option else ("5", "10", "15", "20")
             cb = ttk.Combobox(
-                controls, textvariable=self.top_n_var, width=4,
-                values=("5", "10", "15", "20"), state="readonly"
+                controls, textvariable=self.top_n_var, width=5 if self.allow_all_option else 4,
+                values=vals, state="readonly"
             )
             cb.pack(side="left", padx=(0, 8))
             cb.bind("<<ComboboxSelected>>", lambda _e: self.render())
@@ -103,6 +147,8 @@ class InteractiveChartCard(tk.Frame):
             ).pack(side="left", padx=(0, 8))
 
         ttk.Button(controls, text="Tela cheia", command=self._open_fullscreen).pack(side="left", padx=(0, 5))
+        if self.allow_export_txt:
+            ttk.Button(controls, text="Exportar .txt", command=self._export_txt).pack(side="left", padx=(0, 5))
         ttk.Button(controls, text="Baixar PNG", command=self._save_png).pack(side="left")
 
         self._body = tk.Frame(self, bg=cor("card"))
@@ -112,15 +158,67 @@ class InteractiveChartCard(tk.Frame):
             self, text="", bg=cor("card"), fg=cor("texto_suave"),
             font=(self.font_ui, 8)
         )
-        self._hint_lbl.pack(anchor="w", padx=14, pady=(0, 8))
+        self._hint_lbl.pack(anchor="w", padx=14, pady=(0, 6))
 
-    def _build_figure(self, force_top_n=None, force_log=None):
+        # Painel de Análise por IA logo abaixo do gráfico
+        self._ai_divider = tk.Frame(self, bg=cor("grade"), height=1)
+        self._ai_divider.pack(fill="x", padx=14, pady=(0, 0))
+
+        self._ai_box = tk.Frame(self, bg=cor("painel"), highlightbackground=cor("grade"),
+                                highlightthickness=1, bd=0)
+        self._ai_box.pack(fill="x", padx=14, pady=(8, 12))
+
+        ai_head = tk.Frame(self._ai_box, bg=cor("painel"))
+        ai_head.pack(fill="x", padx=10, pady=(7, 3))
+
+        left_h = tk.Frame(ai_head, bg=cor("painel"))
+        left_h.pack(side="left", fill="x", expand=True)
+        self._ai_title_lbl = tk.Label(
+            left_h, text="Análise por IA", bg=cor("painel"), fg=cor("primaria"),
+            font=(self.font_ui, 9, "bold")
+        )
+        self._ai_title_lbl.pack(side="left")
+        self._ai_badge_lbl = tk.Label(
+            left_h, text="", bg=cor("painel"), fg=cor("texto_suave"),
+            font=(self.font_ui, 8)
+        )
+        self._ai_badge_lbl.pack(side="left", padx=(6, 0))
+
+        right_h = tk.Frame(ai_head, bg=cor("painel"))
+        right_h.pack(side="right")
+        self._ai_btn_copy = ttk.Button(right_h, text="Copiar texto", command=self._copy_ai_text)
+        self._ai_btn_copy.pack(side="right", padx=(5, 0))
+        self._ai_btn_run = ttk.Button(right_h, text="Analisar com IA", command=self._trigger_ai)
+        self._ai_btn_run.pack(side="right")
+
+        self._ai_text_lbl = tk.Label(
+            self._ai_box, text="", bg=cor("painel"), fg=cor("texto"),
+            font=(self.font_ui, 9), justify="left", anchor="w"
+        )
+        self._ai_text_lbl.pack(fill="x", padx=10, pady=(0, 4))
+
+        self._ai_more_btn = tk.Label(
+            self._ai_box, text="", bg=cor("painel"), fg=cor("primaria"),
+            font=(self.font_ui, 8, "bold"), cursor="hand2", anchor="w"
+        )
+        self._ai_more_btn.bind("<Button-1>", self._toggle_ai_expand)
+        self._ai_box.bind("<Configure>", self._on_ai_box_resize)
+
+    def get_current_top_n(self) -> int | None:
+        if not self.allow_top_n:
+            return None
+        raw = (self.top_n_var.get() or "").strip().lower()
+        if raw in ("", "tudo", "todos", "all"):
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return 10
+
+    def _build_figure(self, force_top_n="UNSET", force_log=None):
         kwargs = {"incluir_resumo": self.incluir_resumo}
         if self.allow_top_n:
-            try:
-                kwargs["n"] = int(force_top_n if force_top_n is not None else self.top_n_var.get())
-            except ValueError:
-                kwargs["n"] = 10
+            kwargs["n"] = self.get_current_top_n() if force_top_n == "UNSET" else force_top_n
         if self.allow_log:
             kwargs["log_scale"] = bool(self.log_var.get() if force_log is None else force_log)
         return self.builder(self.refs, **kwargs)
@@ -243,6 +341,126 @@ class InteractiveChartCard(tk.Frame):
     def has_data(self) -> bool:
         return self._render_ok
 
+    # ------------------------------------------------------------ IA no card
+    def set_ai_loading(self, loading: bool):
+        self._ai_loading = bool(loading)
+        if loading:
+            self._ai_error = ""
+        self._refresh_ai_panel()
+
+    def set_ai_analysis(self, entry: dict | None):
+        self._ai_loading = False
+        self._ai_error = ""
+        self._ai_entry = dict(entry) if entry else None
+        self._ai_expanded = False
+        self._refresh_ai_panel()
+
+    def set_ai_error(self, message: str):
+        self._ai_loading = False
+        self._ai_error = str(message or "")
+        self._refresh_ai_panel()
+
+    def _trigger_ai(self):
+        if self.on_request_ai:
+            self.on_request_ai(self)
+
+    def _copy_ai_text(self):
+        text = (self._ai_entry or {}).get("text", "").strip()
+        if not text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self._ai_btn_copy.config(text="Copiado!")
+        if self.on_status:
+            self.on_status(f"Análise de '{self.title_text}' copiada para a área de transferência.")
+        if self._copy_reset_job is not None:
+            try:
+                self.after_cancel(self._copy_reset_job)
+            except tk.TclError:
+                pass
+        self._copy_reset_job = self.after(1400, self._reset_copy_btn)
+
+    def _reset_copy_btn(self):
+        self._copy_reset_job = None
+        try:
+            self._ai_btn_copy.config(text="Copiar texto")
+        except tk.TclError:
+            pass
+
+    def _toggle_ai_expand(self, _event=None):
+        self._ai_expanded = not self._ai_expanded
+        self._refresh_ai_panel()
+
+    def _on_ai_box_resize(self, event):
+        if event.width > 120 and abs(event.width - self._ai_last_width) >= 18:
+            self._ai_last_width = event.width
+            if self._ai_entry and self._ai_entry.get("text"):
+                self._refresh_ai_panel()
+
+    def _refresh_ai_panel(self):
+        if self._ai_loading:
+            self._ai_badge_lbl.config(text="Gerando análise contextual…")
+            self._ai_btn_run.config(state="disabled", text="Analisando…")
+            self._ai_btn_copy.config(state="disabled")
+            self._ai_text_lbl.config(
+                text="Aguarde: enviando os dados exatos deste gráfico para a IA configurada…",
+                fg=cor("texto_suave"),
+            )
+            self._ai_more_btn.pack_forget()
+            return
+
+        self._ai_btn_run.config(state="normal")
+        if self._ai_error:
+            self._ai_badge_lbl.config(text="Erro")
+            self._ai_btn_run.config(text="Tentar novamente")
+            self._ai_btn_copy.config(state="disabled")
+            self._ai_text_lbl.config(
+                text=f"Não foi possível gerar a análise: {self._ai_error}",
+                fg="#DC2626" if not dark_mode_ativo() else "#FCA5A5",
+            )
+            self._ai_more_btn.pack_forget()
+            return
+
+        if not self._ai_entry or not self._ai_entry.get("text"):
+            self._ai_badge_lbl.config(text="")
+            self._ai_btn_run.config(text="Analisar com IA")
+            self._ai_btn_copy.config(state="disabled")
+            self._ai_text_lbl.config(
+                text="Clique em 'Analisar com IA' para gerar uma interpretação contextual deste gráfico.",
+                fg=cor("texto_suave"),
+            )
+            self._ai_more_btn.pack_forget()
+            return
+
+        prov = self._ai_entry.get("provider_label") or self._ai_entry.get("provider") or "IA"
+        mod = self._ai_entry.get("model") or ""
+        badge = f"· {prov}" + (f" ({mod})" if mod else "")
+        self._ai_badge_lbl.config(text=badge)
+        self._ai_btn_run.config(text="Regerar")
+        self._ai_btn_copy.config(state="normal")
+
+        full_text = self._ai_entry["text"].strip()
+        avail_w = max(self._ai_last_width - 28, 300)
+        lines = _wrap_text_lines(full_text, self._ai_font, avail_w)
+
+        if len(lines) > 3 and not self._ai_expanded:
+            preview = lines[:3]
+            if preview[-1].endswith("."):
+                preview[-1] = preview[-1] + " …"
+            else:
+                preview[-1] = preview[-1].rstrip(",;:") + "…"
+            self._ai_text_lbl.config(text="\n".join(preview), fg=cor("texto"))
+            self._ai_more_btn.config(text="Leia mais")
+            self._ai_more_btn.pack(anchor="w", padx=10, pady=(0, 7))
+        elif len(lines) > 3 and self._ai_expanded:
+            self._ai_text_lbl.config(text="\n".join(lines), fg=cor("texto"))
+            self._ai_more_btn.config(text="Mostrar menos")
+            self._ai_more_btn.pack(anchor="w", padx=10, pady=(0, 7))
+        else:
+            self._ai_text_lbl.config(text="\n".join(lines), fg=cor("texto"))
+            self._ai_more_btn.pack_forget()
+
+    # ------------------------------------------------------------ hit-testing
     def _hit_test(self, x: float, y: float):
         for kind, coords, payload, tip in reversed(self._hitboxes):
             if kind == "rect":
@@ -329,7 +547,6 @@ class InteractiveChartCard(tk.Frame):
                 win.destroy()
             win.protocol("WM_DELETE_WINDOW", _on_close)
         else:
-            # Fallback sem ImageTk: exibe versão ampliada com botão Salvar PNG
             bar = ttk.Frame(win)
             bar.pack(fill="x", side="bottom", padx=12, pady=8)
             ttk.Button(bar, text="Baixar PNG (alta resolução)", command=self._save_png).pack(side="right")
@@ -341,6 +558,24 @@ class InteractiveChartCard(tk.Frame):
             lbl = tk.Label(win, image=photo, bg=cor("card"))
             lbl.image = photo
             lbl.pack(fill="both", expand=True, padx=8, pady=8)
+
+    def _export_txt(self):
+        freqs = get_word_frequencies(self.refs, incluir_resumo=self.incluir_resumo)
+        if not freqs:
+            return
+        path = filedialog.asksaveasfilename(
+            title="Exportar palavras e frequências (.txt)",
+            defaultextension=".txt",
+            initialfile=f"{self.slug}.txt",
+            filetypes=[("Arquivo de texto", "*.txt")],
+        )
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as f:
+            for palavra, qtd in freqs:
+                f.write(f"{palavra}, {qtd}\n")
+        if self.on_status:
+            self.on_status(f"{len(freqs)} palavra(s) exportada(s) em: {path}")
 
     def _save_png(self):
         fig = self._build_figure()
@@ -361,4 +596,9 @@ class InteractiveChartCard(tk.Frame):
 
     def destroy(self):
         self._hide_tooltip()
+        if self._copy_reset_job is not None:
+            try:
+                self.after_cancel(self._copy_reset_job)
+            except tk.TclError:
+                pass
         super().destroy()

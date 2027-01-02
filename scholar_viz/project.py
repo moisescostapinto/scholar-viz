@@ -8,7 +8,8 @@ PROJECT_VERSION = 1
 
 
 def save_project(path: str, refs: list, filters: dict | None = None,
-                 settings: dict | None = None, source_files: list | None = None) -> None:
+                 settings: dict | None = None, source_files: list | None = None,
+                 ai_analyses: dict | None = None) -> None:
     payload = {
         "format": "scholar-viz-project",
         "version": PROJECT_VERSION,
@@ -16,6 +17,7 @@ def save_project(path: str, refs: list, filters: dict | None = None,
         "source_files": list(source_files or []),
         "filters": dict(filters or {}),
         "settings": dict(settings or {}),
+        "ai_analyses": dict(ai_analyses or {}),
         "references": [r.to_dict() for r in refs],
     }
     with open(path, "w", encoding="utf-8") as f:
@@ -34,5 +36,6 @@ def load_project(path: str) -> dict:
         "source_files": list(data.get("source_files") or []),
         "filters": dict(data.get("filters") or {}),
         "settings": dict(data.get("settings") or {}),
+        "ai_analyses": dict(data.get("ai_analyses") or {}),
         "references": refs,
     }

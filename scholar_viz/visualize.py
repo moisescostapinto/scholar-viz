@@ -174,6 +174,13 @@ def _termos_frequentes(refs: list, incluir_resumo: bool = False):
     return counts, has_keywords
 
 
+def get_word_frequencies(refs: list, incluir_resumo: bool = False,
+                         limit: int | None = None) -> list[tuple[str, int]]:
+    """Retorna [(palavra, numero_de_aparicoes)] ordenado da maior para a menor frequência."""
+    counts, _has_kw = _termos_frequentes(refs, incluir_resumo=incluir_resumo)
+    return counts.most_common(limit) if limit else counts.most_common()
+
+
 # ----------------------------------------------------------- gráficos principais
 def chart_publications_per_year(refs: list, n: int | None = None, log_scale: bool = False,
                                 incluir_resumo: bool = False):
