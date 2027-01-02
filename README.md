@@ -1,6 +1,6 @@
-# Scholar Viz
+# Scholar Viz — Versão Beta
 
-Aplicativo de desktop (Windows e Linux) que gera **relatórios com visualizações** a partir da biblioteca de referências exportada **manualmente** do Google Acadêmico.
+Aplicativo de desktop (Windows, Linux e macOS) que gera **relatórios com visualizações** a partir de bibliotecas de referências exportadas **manualmente** do Google Acadêmico, **Zotero** ou **Mendeley**.
 
 > **Importante:** o Google Acadêmico proíbe download automatizado de dados em seus Termos de Serviço. Este projeto **não faz scraping** — você exporta os arquivos manualmente pelo próprio site e o Scholar Viz cuida do resto.
 
@@ -29,6 +29,9 @@ exibe tudo dentro da própria janela**, sem depender do navegador:
 - 🔢 **Cartões de estatísticas** (total de referências, autores, período, citações)
 - 📋 **Tabela completa** com todas as referências
 - 🖼️ **Exportação dos gráficos em PNG individual** (na interface gráfica ou via `--png-dir` no CLI)
+- ☁️ **Nuvem de palavras** entre os gráficos (das keywords ou dos títulos)
+- 🌗 **Tema claro e escuro** — alterne pelo botão no canto superior direito da janela
+- 🔢 **Versão Beta** identificada no título da janela
 
 ## Requisitos
 
@@ -68,8 +71,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.3.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.3.0_all.deb
+# Baixe o arquivo scholar-viz_1.4.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.4.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -93,6 +96,7 @@ python app.py
 4. Os resultados aparecem **na própria janela**: cartões de estatísticas no topo,
    gráficos na aba **Gráficos** e a tabela completa na aba **Referências**.
    O relatório HTML também é salvo em disco, mas **nenhum navegador é aberto**.
+5. Use o botão **Modo escuro / Modo claro** no canto superior direito para alternar o tema.
 
 ### Linha de comando
 
@@ -141,14 +145,14 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.3.0_all.deb
+# gera dist-deb/scholar-viz_1.4.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.3.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.4.0_all.deb
 ```
 
 ## Filtros por categoria
@@ -168,6 +172,21 @@ python cli.py biblioteca.csv --autor "maria" --ano 2022
 python cli.py biblioteca.bib --instituicao "universidade de são paulo" --png-dir graficos/
 ```
 
+## Builds automáticos para Linux, Windows e macOS
+
+O workflow **`.github/workflows/release.yml`** compila os executáveis com
+PyInstaller **no sistema operacional de cada plataforma** (o PyInstaller não
+compila entre sistemas) e publica um **release no GitHub** com os binários.
+
+Para gerar uma nova versão:
+
+1. Envie o código atualizado para a branch `main`.
+2. No GitHub, vá na aba **Actions** → **Build executáveis (Linux, Windows, macOS)**
+   → **Run workflow**, informando a versão (ex.: `1.4.0`). Alternativa: crie e
+   envie a tag da versão (`git tag v1.4.0 && git push origin v1.4.0`).
+3. Ao final, o **release** é criado automaticamente com os binários das três
+   plataformas anexados.
+
 ## Formatos aceitos
 
 | Formato | Extensão | Observações |
@@ -175,12 +194,23 @@ python cli.py biblioteca.bib --instituicao "universidade de são paulo" --png-di
 | BibTeX | `.bib` | Campos usados: `title`, `author`, `year`, `journal`/`booktitle`, `institution`/`organization`/`school`, `keywords` |
 | RIS | `.ris` | Campos usados: `TI`, `AU`, `PY`, `JO`/`T2`, `KW` |
 | CSV | `.csv` | Colunas reconhecidas: título, autores, ano, local/publicação, **instituição**, citações |
+| Texto | `.txt` | Uma referência por linha: `Título \| Autores \| Ano \| Local \| Instituição \| Citações` (somente o título é obrigatório; autores separados por `;`) |
+| Excel | `.xlsx`, `.xls` | Primeira planilha; mesmo reconhecimento de colunas do CSV |
 
-No CSV, os nomes das colunas são detectados automaticamente (inclusive em português: `Título`, `Autores`, `Ano`, `Local`, `Citações`).
+No CSV/Excel, os nomes das colunas são detectados automaticamente (inclusive em
+português: `Título`, `Autores`, `Ano`, `Local`, `Citações`).
+
+**Zotero e Mendeley:** as exportações **BibTeX, RIS e CSV** desses gerenciadores
+são suportadas diretamente — o parser reconhece as colunas típicas delas
+(ex.: `Publication Title` e `Date` do Zotero; `Source` e `Citation Count` do
+Mendeley). Exemplos prontos estão em `exemplos/zotero_exemplo.csv` e
+`exemplos/mendeley_exemplo.csv`.
 
 ## Exemplos
 
-A pasta `exemplos/` contém bibliotecas de teste nos três formatos:
+A pasta `exemplos/` contém bibliotecas de teste nos formatos suportados:
+`.bib`, `.csv`, `.ris` e `.txt`, além de exportações de exemplo do
+Zotero (`zotero_exemplo.csv`) e do Mendeley (`mendeley_exemplo.csv`).
 
 ```bash
 python cli.py exemplos/exemplo.bib -o /tmp/relatorio.html

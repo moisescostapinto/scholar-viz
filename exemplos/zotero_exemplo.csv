@@ -1,0 +1,5 @@
+Item Type,Title,Publication Title,Authors,Date,Url
+journalArticle,Redes neurais para classificação de textos,Revista Brasileira de Informática,"Silva, João; Santos, Maria; Oliveira, Pedro",2020,https://example.org/1
+journalArticle,Aprendizado profundo aplicado à visão computacional,Encontro Nacional de Inteligência Artificial,"Santos, Maria; Costa, Ana; Silva, João",2021,https://example.org/2
+journalArticle,Mineração de dados em grandes volumes de informações,Revista Brasileira de Informática,"Oliveira, Pedro; Silva, João",2019,https://example.org/3
+conferencePaper,Modelos transformers para tradução automática,Revista de Processamento de Linguagem,"Costa, Ana; Santos, Maria; Lima, Carlos; Silva, João",2022,https://example.org/4

@@ -2,6 +2,7 @@
 import html
 from datetime import datetime
 
+from . import visualize
 from .visualize import build_charts, compute_stats
 
 _CSS = """
@@ -35,8 +36,17 @@ def _stat_card(numero, rotulo) -> str:
 
 
 def generate_report(refs: list, output_path: str, source_name: str = "") -> str:
-    """Gera o relatório HTML e retorna o caminho do arquivo criado."""
-    charts = build_charts(refs)
+    """Gera o relatório HTML e retorna o caminho do arquivo criado.
+
+    O HTML é sempre gerado em tema claro, para facilitar compartilhamento,
+    independente do tema ativo na interface.
+    """
+    modo_anterior = visualize.dark_mode_ativo()
+    visualize.set_dark_mode(False)
+    try:
+        charts = build_charts(refs)
+    finally:
+        visualize.set_dark_mode(modo_anterior)
     stats = compute_stats(refs)
     date_str = datetime.now().strftime("%d/%m/%Y %H:%M")
 

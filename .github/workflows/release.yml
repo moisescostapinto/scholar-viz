@@ -1,0 +1,75 @@
+# Compila os executáveis do Scholar Viz para Linux, Windows e macOS e
+# publica um release no GitHub com os binários de cada versão.
+#
+# Como usar:
+#   1. Envie o código para a branch main.
+#   2. Crie uma tag de versão e envie:
+#        git tag v1.4.0 && git push origin v1.4.0
+#      (o workflow é disparado automaticamente pela tag)
+#   3. Ou dispare manualmente na aba Actions → "Build executáveis" → Run workflow,
+#      informando a versão (ex.: 1.4.0).
+#
+# O PyInstaller NÃO compila entre sistemas: cada sistema operacional compila
+# o seu executável no próprio runner da GitHub (ubuntu, windows, macos).
+name: Build executáveis (Linux, Windows, macOS)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versão do release (ex.: 1.4.0)"
+        required: true
+        default: "1.4.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Compilar no ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install -r requirements.txt -r requirements-build.txt
+      - name: Compilar executáveis com PyInstaller
+        run: python build.py
+      - name: Testar executável de linha de comando
+        run: |
+          ./dist/scholar-viz-cli/scholar-viz-cli exemplos/exemplo.csv -o /tmp/teste.html || \
+          ./dist/scholar-viz-cli/scholar-viz-cli.exe exemplos/exemplo.csv -o /tmp/teste.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scholar-viz-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Publicar release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: releases
+      - name: Criar release no GitHub com os binários
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', inputs.versao) }}
+        run: |
+          gh release create "$VERSAO" releases/**/* \
+            --title "Scholar Viz $VERSAO (Beta)" \
+            --notes "Versão $VERSAO (Beta) — build automático para Linux, Windows e macOS." \
+            --verify-tag || \
+          gh release create "$VERSAO" releases/**/* \
+            --title "Scholar Viz $VERSAO (Beta)" \
+            --generate-notes

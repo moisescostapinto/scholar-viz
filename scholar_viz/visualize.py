@@ -1,14 +1,19 @@
-"""Visualizações da biblioteca de referências (matplotlib, backend Agg — sem tela necessária).
+"""Visualizações da biblioteca de referências (matplotlib, backend Agg).
 
-Cada builder retorna uma figura matplotlib (ou None quando não há dados suficentes).
-A partir das figuras geramos:
+Cada builder retorna uma figura matplotlib (ou None quando não há dados
+suficientes). A partir das figuras geramos:
 - imagens em base64 para o relatório HTML (build_charts)
 - arquivos PNG individuais (export_charts_png)
+- cópias para exibição dentro da janela do aplicativo
+
+Suporta temas claro e escuro (set_dark_mode) — todos os elementos visuais
+seguem a paleta ativa no momento da geração.
 """
 import base64
 import io
 import os
 import re
+import zlib
 from collections import Counter
 
 import matplotlib
@@ -27,8 +32,60 @@ the a an and or of in on for with to from by at as is are was were be been being
 this these those it its into not no than then so such
 """.split())
 
-COR_PRIMARIA = "#2563eb"
-COR_SECUNDARIA = "#7c3aed"
+# -------------------------------------------------------------------- temas
+TEMAS = {
+    "claro": {
+        "card": "#ffffff", "painel": "#f1f5f9", "texto": "#0f172a",
+        "texto_suave": "#64748b", "primaria": "#2563eb", "primaria_escuro": "#1d4ed8",
+        "secundaria": "#7c3aed", "verde": "#059669", "grade": "#e2e8f0",
+        "arestas": "#475569", "borda_no": "#ffffff",
+        "nuvem_fundo": "white", "nuvem_cores": ["#2563eb", "#7c3aed", "#059669"],
+    },
+    "escuro": {
+        "card": "#1e293b", "painel": "#0f172a", "texto": "#e2e8f0",
+        "texto_suave": "#94a3b8", "primaria": "#3b82f6", "primaria_escuro": "#2563eb",
+        "secundaria": "#a78bfa", "verde": "#34d399", "grade": "#334155",
+        "arestas": "#cbd5e1", "borda_no": "#0f172a",
+        "nuvem_fundo": "#1e293b", "nuvem_cores": ["#60a5fa", "#a78bfa", "#34d399"],
+    },
+}
+
+_modo_escuro = False
+
+
+def set_dark_mode(valor: bool):
+    """Ativa/desativa o tema escuro para as próximas figuras geradas."""
+    global _modo_escuro
+    _modo_escuro = bool(valor)
+
+
+def dark_mode_ativo() -> bool:
+    return _modo_escuro
+
+
+def cor(nome: str) -> str:
+    """Cor da paleta ativa."""
+    return TEMAS["escuro" if _modo_escuro else "claro"][nome]
+
+
+# ------------------------------------------------------------------ helpers
+def _novo_fig(figsize):
+    fig, ax = plt.subplots(figsize=figsize)
+    fig.patch.set_facecolor(cor("card"))
+    ax.set_facecolor(cor("card"))
+    return fig, ax
+
+
+def _estilizar_ax(ax, titulo, xlabel=None, ylabel=None):
+    ax.set_title(titulo, fontsize=13, fontweight="bold", color=cor("texto"))
+    if xlabel:
+        ax.set_xlabel(xlabel, color=cor("texto_suave"))
+    if ylabel:
+        ax.set_ylabel(ylabel, color=cor("texto_suave"))
+    ax.tick_params(colors=cor("texto_suave"))
+    for spine in ax.spines.values():
+        spine.set_color(cor("grade"))
+    ax.spines[["top", "right"]].set_visible(False)
 
 
 def _fig_to_base64(fig) -> str:
@@ -39,28 +96,46 @@ def _fig_to_base64(fig) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def _barh(names: list, values: list, title: str, color=COR_PRIMARIA):
-    fig, ax = plt.subplots(figsize=(8, max(2.5, 0.42 * len(names) + 1)))
+def _barh(names: list, values: list, title: str, color=None):
+    color = color or cor("primaria")
+    fig, ax = _novo_fig((8, max(2.5, 0.42 * len(names) + 1)))
     ax.barh(names[::-1], values[::-1], color=color)
-    ax.set_title(title, fontsize=13, fontweight="bold")
-    ax.set_xlabel("Quantidade")
-    ax.spines[["top", "right"]].set_visible(False)
-    fig.patch.set_facecolor("white")
+    _estilizar_ax(ax, title, xlabel="Quantidade")
     return fig
 
 
+def _termos_frequentes(refs: list):
+    """Termos de keywords do arquivo ou, na falta, extraídos dos títulos."""
+    counts = Counter()
+    has_keywords = any(r.keywords for r in refs)
+    for r in refs:
+        if has_keywords:
+            counts.update(k.lower() for k in r.keywords)
+        else:
+            for word in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.title.lower()):
+                if word not in STOPWORDS:
+                    counts[word] += 1
+    return counts, has_keywords
+
+
+# ------------------------------------------------------------------ gráficos
 def chart_publications_per_year(refs: list):
     years = [r.year for r in refs if r.year]
     if not years:
         return None
-    counts = Counter(years)
-    ordered = sorted(counts.items())
-    fig, ax = plt.subplots(figsize=(8, 4))
-    ax.bar([str(y) for y, _ in ordered], [c for _, c in ordered], color=COR_PRIMARIA)
-    ax.set_title("Publicações por ano", fontsize=13, fontweight="bold")
-    ax.set_ylabel("Nº de publicações")
-    ax.spines[["top", "right"]].set_visible(False)
-    fig.patch.set_facecolor("white")
+    ordered = sorted(Counter(years).items())
+    n = len(ordered)
+    # Largura cresce com o número de anos; rótulos rotacionados evitam sobreposição
+    fig, ax = _novo_fig((max(8, 0.6 * n + 2), 4))
+    x = list(range(n))
+    ax.bar(x, [c for _, c in ordered], color=cor("primaria"))
+    ax.set_xticks(x)
+    labels = [str(y) for y, _ in ordered]
+    if n > 6:
+        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=9)
+    else:
+        ax.set_xticklabels(labels)
+    _estilizar_ax(ax, "Publicações por ano", ylabel="Nº de publicações")
     return fig
 
 
@@ -73,22 +148,37 @@ def chart_top_authors(refs: list, n: int = 10):
 
 
 def chart_keywords(refs: list, n: int = 15):
-    counts = Counter()
-    has_keywords = any(r.keywords for r in refs)
-    for r in refs:
-        if has_keywords:
-            counts.update(k.lower() for k in r.keywords)
-        else:
-            # Sem keywords no arquivo: extrai termos significativos dos títulos
-            for word in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.title.lower()):
-                if word not in STOPWORDS:
-                    counts[word] += 1
-    top = counts.most_common(n)
-    if not top:
-        top = [("sem dados", 0)]
+    counts, has_keywords = _termos_frequentes(refs)
+    top = counts.most_common(n) or [("sem dados", 0)]
     return _barh([t for t, _ in top], [c for _, c in top],
                  "Termos frequentes" + ("" if has_keywords else " (extraídos dos títulos)"),
-                 COR_SECUNDARIA)
+                 cor("secundaria"))
+
+
+def chart_nuvem_palavras(refs: list):
+    """Nuvem de palavras a partir das keywords ou dos títulos."""
+    try:
+        from wordcloud import WordCloud
+    except ImportError:
+        return None
+    counts, has_keywords = _termos_frequentes(refs)
+    if not counts:
+        return None
+    paleta = cor("nuvem_cores")
+
+    def color_func(word, font_size, position, orientation, font_path, random_state):
+        return paleta[zlib.crc32(word.encode("utf-8")) % len(paleta)]
+
+    wc = WordCloud(width=1000, height=500, background_color=cor("nuvem_fundo"),
+                   color_func=color_func, collocations=False, min_font_size=10,
+                   prefer_horizontal=1.0, random_state=42)
+    wc.generate_from_frequencies(counts)
+    fig, ax = _novo_fig((10, 5))
+    ax.imshow(wc, interpolation="bilinear")
+    ax.axis("off")
+    ax.set_title("Nuvem de palavras" + ("" if has_keywords else " (extraída dos títulos)"),
+                 fontsize=13, fontweight="bold", color=cor("texto"))
+    return fig
 
 
 def chart_top_venues(refs: list, n: int = 10):
@@ -107,15 +197,30 @@ def chart_top_cited(refs: list, n: int = 10):
     cited.sort(reverse=True)
     top = cited[:n]
     labels = [(t[:45] + "…") if len(t) > 45 else t for _, t in top]
-    return _barh(labels, [c for c, _ in top], "Mais citadas", "#059669")
+    return _barh(labels, [c for c, _ in top], "Mais citadas", cor("verde"))
 
 
 def chart_coauthorship_network(refs: list, max_authors: int = 15):
+    """Rede de coautoria com nós proporcionais às citações e arestas visíveis.
+
+    - tamanho do nó ∝ total de citações dos trabalhos do autor
+      (ou nº de publicações, quando não há dado de citações)
+    - espessura da aresta ∝ nº de trabalhos em coautoria
+    - layout espaçado e cores do tema para as linhas ficarem visíveis
+    """
     counts = Counter(a for r in refs for a in r.authors)
     if len(counts) < 2:
         return None
     top = [a for a, _ in counts.most_common(max_authors)]
     top_set = set(top)
+
+    cit_autor = Counter()
+    for r in refs:
+        if r.citations:
+            for a in r.authors:
+                if a in top_set:
+                    cit_autor[a] += r.citations
+
     graph = nx.Graph()
     graph.add_nodes_from(top)
     for r in refs:
@@ -128,16 +233,31 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
                     graph.add_edge(authors[i], authors[j], weight=1)
     if graph.number_of_edges() == 0:
         return None
-    pos = nx.spring_layout(graph, seed=42, k=0.55)
+
+    pos = nx.spring_layout(graph, seed=42, k=0.9, iterations=200)
+
+    if cit_autor:
+        max_cit = max(cit_autor.values()) or 1
+        sizes = [700 + 2300 * (cit_autor[n] / max_cit) for n in graph.nodes]
+        legenda = "tamanho do nó ∝ citações"
+    else:
+        sizes = [600 + 350 * counts[n] for n in graph.nodes]
+        legenda = "tamanho do nó ∝ nº de publicações"
+    larguras = [2.0 + 1.6 * graph[u][v]["weight"] for u, v in graph.edges]
+
+    fig, ax = _novo_fig((9, 6.5))
+    # Arestas primeiro, espessas e em cor contrastante — visíveis atrás dos nós
+    nx.draw_networkx_edges(graph, pos, ax=ax, edge_color=cor("arestas"),
+                           width=larguras, alpha=0.9)
+    nx.draw_networkx_nodes(graph, pos, ax=ax, node_size=sizes,
+                           node_color=cor("primaria"), edgecolors=cor("borda_no"),
+                           linewidths=1.8)
     labels = {a: a.split()[-1] for a in graph.nodes}  # sobrenome no grafo
-    fig, ax = plt.subplots(figsize=(8, 6))
-    nx.draw_networkx_edges(graph, pos, ax=ax, edge_color="#94a3b8", width=1.2)
-    nx.draw_networkx_nodes(graph, pos, ax=ax, node_size=900, node_color=COR_PRIMARIA)
-    nx.draw_networkx_labels(graph, pos, labels, font_size=8, font_color="white",
+    nx.draw_networkx_labels(graph, pos, labels, font_size=9, font_color="white",
                             font_weight="bold", ax=ax)
-    ax.set_title("Rede de coautoria (autor → sobrenome)", fontsize=13, fontweight="bold")
+    ax.set_title(f"Rede de coautoria — {legenda} · espessura ∝ colaborações",
+                 fontsize=12, fontweight="bold", color=cor("texto"))
     ax.axis("off")
-    fig.patch.set_facecolor("white")
     return fig
 
 
@@ -146,6 +266,7 @@ CHART_BUILDERS = [
     ("Publicações por ano", "publicacoes_por_ano", chart_publications_per_year),
     ("Autores mais publicados", "autores_mais_publicados", chart_top_authors),
     ("Termos frequentes", "termos_frequentes", chart_keywords),
+    ("Nuvem de palavras", "nuvem_de_palavras", chart_nuvem_palavras),
     ("Periódicos e eventos", "periodicos_e_eventos", chart_top_venues),
     ("Mais citadas", "mais_citadas", chart_top_cited),
     ("Rede de coautoria", "rede_de_coautoria", chart_coauthorship_network),
@@ -174,7 +295,8 @@ def export_charts_png(refs: list, folder: str) -> list:
         if fig is None:
             continue
         path = os.path.join(folder, f"{index:02d}_{slug}.png")
-        fig.savefig(path, format="png", dpi=150, bbox_inches="tight", facecolor="white")
+        fig.savefig(path, format="png", dpi=150, bbox_inches="tight",
+                    facecolor=fig.get_facecolor())
         plt.close(fig)
         saved.append(path)
     return saved

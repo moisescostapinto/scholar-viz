@@ -1,0 +1,8 @@
+# Scholar Viz — exemplo de arquivo TXT
+# Uma referência por linha. Campos: Título | Autores | Ano | Local | Institution | Citações
+# Autores separados por ";". Linhas com "#" são comentários.
+Redes neurais para classificação de textos | Silva, João; Santos, Maria; Oliveira, Pedro | 2020 | Revista Brasileira de Informática | Universidade de São Paulo | 45
+Aprendizado profundo aplicado à visão computacional | Santos, Maria; Costa, Ana; Silva, João | 2021 | Encontro Nacional de Inteligência Artificial | UNICAMP | 120
+Mineração de dados em grandes volumes de informações | Oliveira, Pedro; Silva, João | 2019 | Revista Brasileira de Informática | Universidade de São Paulo | 78
+Modelos transformers para tradução automática | Costa, Ana; Santos, Maria; Lima, Carlos; Silva, João | 2022 | Revista de Processamento de Linguagem | UNICAMP | 203
+Introdução à mineracao de dados

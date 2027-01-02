@@ -28,8 +28,10 @@ def build():
             "--noconfirm",
             "--clean",
             "--name", name,
-            # Garante que fontes e dados do matplotlib vão para o executável
+            # Garante que fontes e dados do matplotlib e da nuvem de palavras
+            # (fonte DroidSansMono) vão para o executável
             "--collect-all", "matplotlib",
+            "--collect-all", "wordcloud",
         ]
         if windowed:
             cmd.append("--windowed")  # sem janela de console (Windows)

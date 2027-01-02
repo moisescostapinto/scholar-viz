@@ -18,9 +18,10 @@ from scholar_viz.visualize import export_charts_png
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Gera um relatório com visualizações a partir de uma biblioteca "
-                    "exportada manualmente do Google Acadêmico (.bib, .ris ou .csv)."
+                    "exportada de gerenciadores de referências (Google Acadêmico, Zotero, "
+                    "Mendeley) nos formatos .bib, .ris, .csv, .txt, .xlsx ou .xls."
     )
-    parser.add_argument("entrada", help="Arquivo .bib, .ris ou .csv exportado do Google Acadêmico")
+    parser.add_argument("entrada", help="Arquivo .bib, .ris, .csv, .txt, .xlsx ou .xls")
     parser.add_argument("-o", "--saida",
                         help="Caminho do relatório HTML de saída "
                              "(padrão: <nome>_relatorio.html junto ao arquivo de entrada)")

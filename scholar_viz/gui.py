@@ -2,10 +2,13 @@
 
 Todo o resultado aparece **dentro da própria janela**: cartões de estatísticas,
 gráficos embutidos em aba rolável e tabela de referências. O navegador não é
-utilizado. Dependências: apenas o Tkinter 8.6+ (exibição nativa de PNG).
+utilizado.
 
-Inclui filtros por categoria (título, autor, instituição, ano e veículo) que
-atualizam a visualização em tempo real sobre a biblioteca carregada.
+Recursos:
+- Filtros por categoria em tempo real (título, autor, instituição, ano, veículo)
+- Tema claro/escuro (o botão no cabeçalho reconstrói a interface e os gráficos)
+- Título identifica a versão Beta
+- Upload de .bib, .ris, .csv, .txt, .xlsx e .xls (Google Acadêmico, Zotero, Mendeley)
 """
 import os
 import sys
@@ -17,15 +20,10 @@ from tkinter import filedialog, messagebox, ttk
 from .filters import aplicar_filtros, anos_disponiveis, venues_disponiveis
 from .parsers import load_references
 from .report import generate_report
-from .visualize import CHART_BUILDERS, compute_stats, export_charts_png
+from .visualize import (CHART_BUILDERS, compute_stats, cor, dark_mode_ativo,
+                        export_charts_png, set_dark_mode)
 
 import matplotlib.pyplot as plt  # backend Agg já definido pelo visualize
-
-COR_PRIMARIA = "#2563eb"
-COR_PRIMARIA_ESCURO = "#1d4ed8"
-COR_FUNDO = "#f1f5f9"
-COR_TEXTO = "#0f172a"
-COR_TEXTO_SUAVE = "#64748b"
 
 FONTE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 
@@ -33,9 +31,11 @@ FONTE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 class ScholarVizApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Scholar Viz")
+        self.title("Scholar Viz — Versão Beta")
         self.geometry("1200x800")
         self.minsize(1100, 620)
+
+        self.escuro = False
 
         self.input_path = tk.StringVar()
         self.output_path = tk.StringVar()
@@ -69,44 +69,53 @@ class ScholarVizApp(tk.Tk):
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure("TFrame", background=COR_FUNDO)
-        style.configure("TLabel", background=COR_FUNDO, foreground=COR_TEXTO,
+        style.configure("TFrame", background=cor("painel"))
+        style.configure("TLabel", background=cor("painel"), foreground=cor("texto"),
                         font=(FONTE, 10))
-        style.configure("Secao.TLabel", background=COR_FUNDO, foreground=COR_TEXTO,
+        style.configure("Secao.TLabel", background=cor("painel"), foreground=cor("texto"),
                         font=(FONTE, 10, "bold"))
-        style.configure("Status.TLabel", background=COR_FUNDO, foreground=COR_PRIMARIA,
+        style.configure("Status.TLabel", background=cor("painel"), foreground=cor("primaria"),
                         font=(FONTE, 9))
-        style.configure("TCheckbutton", background=COR_FUNDO, font=(FONTE, 10))
-        style.configure("TEntry", font=(FONTE, 10), fieldbackground="white")
-        style.configure("TCombobox", font=(FONTE, 10), fieldbackground="white")
+        style.configure("TCheckbutton", background=cor("painel"), font=(FONTE, 10))
+        style.configure("TEntry", font=(FONTE, 10), fieldbackground=cor("card"))
+        style.configure("TCombobox", font=(FONTE, 10), fieldbackground=cor("card"))
         style.configure("TButton", font=(FONTE, 10), padding=6)
-        style.configure("Primary.TButton", background=COR_PRIMARIA, foreground="white",
+        style.configure("Primary.TButton", background=cor("primaria"), foreground="white",
                         font=(FONTE, 11, "bold"), padding=10)
         style.map("Primary.TButton",
-                  background=[("active", COR_PRIMARIA_ESCURO),
-                              ("pressed", COR_PRIMARIA_ESCURO)])
-        style.configure("Card.TFrame", background="white")
-        style.configure("CardNumero.TLabel", background="white", foreground=COR_PRIMARIA,
+                  background=[("active", cor("primaria_escuro")),
+                              ("pressed", cor("primaria_escuro"))])
+        style.configure("Card.TFrame", background=cor("card"))
+        style.configure("CardNumero.TLabel", background=cor("card"), foreground=cor("primaria"),
                         font=(FONTE, 20, "bold"))
-        style.configure("CardRotulo.TLabel", background="white", foreground=COR_TEXTO_SUAVE,
-                        font=(FONTE, 8))
-        style.configure("TNotebook", background=COR_FUNDO)
+        style.configure("CardRotulo.TLabel", background=cor("card"),
+                        foreground=cor("texto_suave"), font=(FONTE, 8))
+        style.configure("TNotebook", background=cor("painel"))
         style.configure("TNotebook.Tab", font=(FONTE, 10), padding=[16, 8])
         style.configure("Treeview", font=(FONTE, 9), rowheight=28,
-                        background="white", fieldbackground="white", foreground=COR_TEXTO)
-        style.configure("Treeview.Heading", font=(FONTE, 9, "bold"), background="#e2e8f0")
-        style.map("Treeview", background=[("selected", COR_PRIMARIA)],
+                        background=cor("card"), fieldbackground=cor("card"),
+                        foreground=cor("texto"))
+        style.configure("Treeview.Heading", font=(FONTE, 9, "bold"),
+                        background=cor("grade"), foreground=cor("texto"))
+        style.map("Treeview", background=[("selected", cor("primaria"))],
                   foreground=[("selected", "white")])
 
     # -------------------------------------------------------------- interface
     def _construir_interface(self):
-        header = tk.Frame(self, bg=COR_PRIMARIA, height=74)
+        header = tk.Frame(self, bg=cor("primaria"), height=74)
         header.pack(side="top", fill="x")
         header.pack_propagate(False)
-        tk.Label(header, text="Scholar Viz", bg=COR_PRIMARIA, fg="white",
-                 font=(FONTE, 20, "bold")).pack(side="left", padx=(20, 12), pady=14)
+        tk.Label(header, text="Scholar Viz", bg=cor("primaria"), fg="white",
+                 font=(FONTE, 20, "bold")).pack(side="left", padx=(20, 10), pady=14)
+        tk.Label(header, text="Versão Beta", bg=cor("primaria"), fg="white",
+                 font=(FONTE, 9, "bold")).pack(side="left", padx=(0, 12), pady=14)
         tk.Label(header, text="Visualizações da sua biblioteca de referências",
-                 bg=COR_PRIMARIA, fg="#dbeafe", font=(FONTE, 10)).pack(side="left", pady=14)
+                 bg=cor("primaria"), fg="#dbeafe", font=(FONTE, 10)).pack(side="left", pady=14)
+        tk.Button(header, text="Modo claro" if self.escuro else "Modo escuro",
+                  command=self.alternar_tema, bg=cor("primaria_escuro"), fg="white",
+                  bd=0, padx=12, pady=6, font=(FONTE, 9, "bold"),
+                  cursor="hand2", activebackground=cor("primaria"),
+                  activeforeground="white").pack(side="right", padx=16)
 
         body = ttk.Frame(self)
         body.pack(side="top", fill="both", expand=True)
@@ -119,6 +128,22 @@ class ScholarVizApp(tk.Tk):
         main = ttk.Frame(body)
         main.pack(side="left", fill="both", expand=True, padx=12, pady=12)
         self._construir_area_principal(main)
+
+    def alternar_tema(self):
+        """Alterna claro/escuro reconstruindo a interface e os gráficos."""
+        self.escuro = not self.escuro
+        set_dark_mode(self.escuro)
+        self._filtro_seq += 1  # invalida atualizações pendentes
+        for widget in self.winfo_children():
+            widget.destroy()
+        self._stats_labels = {}
+        self._chart_images = []
+        self._configurar_estilo()
+        self._construir_interface()
+        if self._refs:
+            self._refrescar()
+        else:
+            self._mostrar_estado_inicial()
 
     def _construir_sidebar(self, parent):
         ttk.Label(parent, text="1. Biblioteca exportada", style="Secao.TLabel").pack(
@@ -199,6 +224,10 @@ class ScholarVizApp(tk.Tk):
         self.combo_venue.pack(side="left", padx=(4, 8))
         ttk.Button(linha2, text="Limpar", command=self._limpar_filtros).pack(side="left")
 
+        if self._refs:  # reconstruído ao alternar o tema
+            self.combo_ano["values"] = ["Todos"] + [str(a) for a in anos_disponiveis(self._refs)]
+            self.combo_venue["values"] = ["Todos"] + venues_disponiveis(self._refs)
+
         for entry in (self.entry_titulo, self.entry_autor, self.entry_inst):
             entry.bind("<KeyRelease>", self._agendar_filtro)
         self.combo_ano.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
@@ -251,8 +280,10 @@ class ScholarVizApp(tk.Tk):
     def _choose_input(self):
         path = filedialog.askopenfilename(
             title="Selecione a biblioteca exportada",
-            filetypes=[("Exportações do Scholar", "*.bib *.ris *.csv"),
-                       ("BibTeX", "*.bib"), ("RIS", "*.ris"), ("CSV", "*.csv"),
+            filetypes=[("Bibliotecas e exportações", "*.bib *.ris *.csv *.txt *.xlsx *.xls"),
+                       ("BibTeX / Zotero / Mendeley", "*.bib"),
+                       ("RIS", "*.ris"), ("CSV / Zotero / Mendeley", "*.csv"),
+                       ("Texto", "*.txt"), ("Excel", "*.xlsx *.xls"),
                        ("Todos os arquivos", "*.*")]
         )
         if path:
@@ -322,56 +353,60 @@ class ScholarVizApp(tk.Tk):
             if fig is None:
                 continue
             path = os.path.join(self._temp_dir, slug + ".png")
-            fig.savefig(path, format="png", dpi=75, bbox_inches="tight", facecolor="white")
+            fig.savefig(path, format="png", dpi=75, bbox_inches="tight",
+                        facecolor=fig.get_facecolor())
             plt.close(fig)
             images.append((title, path))
         return images
 
     def _on_refresco(self, filtradas, stats, images, seq):
         if seq != self._filtro_seq:
-            return  # uma filtragem mais recente já foi aplicada
+            return  # uma filtragem mais recente (ou troca de tema) já foi aplicada
+        try:
+            periodo = (f'{stats["ano_inicial"]}–{stats["ano_final"]}'
+                       if stats["ano_inicial"] else "—")
+            citacoes = stats["citacoes_total"] if stats["citacoes_total"] is not None else "—"
+            self._stats_labels["total"].config(text=str(stats["total"]))
+            self._stats_labels["autores"].config(text=str(stats["autores"]))
+            self._stats_labels["periodo"].config(text=periodo)
+            self._stats_labels["citacoes"].config(text=str(citacoes))
 
-        periodo = (f'{stats["ano_inicial"]}–{stats["ano_final"]}'
-                   if stats["ano_inicial"] else "—")
-        citacoes = stats["citacoes_total"] if stats["citacoes_total"] is not None else "—"
-        self._stats_labels["total"].config(text=str(stats["total"]))
-        self._stats_labels["autores"].config(text=str(stats["autores"]))
-        self._stats_labels["periodo"].config(text=periodo)
-        self._stats_labels["citacoes"].config(text=str(citacoes))
+            for widget in self.graficos_inner.winfo_children():
+                widget.destroy()
+            self._chart_images = []
+            if not filtradas:
+                tk.Label(self.graficos_inner,
+                         text="Nenhuma referência corresponde aos filtros.",
+                         bg=cor("painel"), fg=cor("texto_suave"),
+                         font=(FONTE, 11)).pack(pady=40)
+            for title, path in images:
+                card = tk.Frame(self.graficos_inner, bg=cor("card"))
+                card.pack(fill="x", padx=4, pady=(0, 12))
+                tk.Label(card, text=title, bg=cor("card"), fg=cor("texto"),
+                         font=(FONTE, 11, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
+                img = tk.PhotoImage(file=path)
+                self._chart_images.append(img)
+                tk.Label(card, image=img, bg=cor("card")).pack(padx=10, pady=(0, 10))
 
-        for widget in self.graficos_inner.winfo_children():
-            widget.destroy()
-        self._chart_images = []
-        if not filtradas:
-            tk.Label(self.graficos_inner,
-                     text="Nenhuma referência corresponde aos filtros.",
-                     bg=COR_FUNDO, fg=COR_TEXTO_SUAVE, font=(FONTE, 11)).pack(pady=40)
-        for title, path in images:
-            card = tk.Frame(self.graficos_inner, bg="white")
-            card.pack(fill="x", padx=4, pady=(0, 12))
-            tk.Label(card, text=title, bg="white", fg=COR_TEXTO,
-                     font=(FONTE, 11, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
-            img = tk.PhotoImage(file=path)
-            self._chart_images.append(img)
-            tk.Label(card, image=img, bg="white").pack(padx=10, pady=(0, 10))
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+            ordenadas = sorted(filtradas, key=lambda r: (r.year or 0), reverse=True)
+            for idx, r in enumerate(ordenadas):
+                self.tree.insert("", "end", values=(
+                    r.title, ", ".join(r.authors), r.year or "", r.venue,
+                    r.citations if r.citations is not None else "",
+                ), tags=("par",) if idx % 2 else ())
 
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        ordenadas = sorted(filtradas, key=lambda r: (r.year or 0), reverse=True)
-        for idx, r in enumerate(ordenadas):
-            self.tree.insert("", "end", values=(
-                r.title, ", ".join(r.authors), r.year or "", r.venue,
-                r.citations if r.citations is not None else "",
-            ), tags=("par",) if idx % 2 else ())
-
-        self.status.config(
-            text=f"Mostrando {len(filtradas)} de {len(self._refs)} referências"
-                 f"{self._info_export}")
+            self.status.config(
+                text=f"Mostrando {len(filtradas)} de {len(self._refs)} referências"
+                     f"{self._info_export}")
+        except tk.TclError:
+            pass  # interface reconstruída durante a atualização (troca de tema)
 
     # ---------------------------------------------------------------- abas
     def _construir_aba_graficos(self, notebook):
         self.graficos_tab = ttk.Frame(notebook)
-        self.canvas_graficos = tk.Canvas(self.graficos_tab, bg=COR_FUNDO,
+        self.canvas_graficos = tk.Canvas(self.graficos_tab, bg=cor("painel"),
                                          highlightthickness=0)
         vsb = ttk.Scrollbar(self.graficos_tab, orient="vertical",
                             command=self.canvas_graficos.yview)
@@ -384,7 +419,7 @@ class ScholarVizApp(tk.Tk):
         self.graficos_tab.rowconfigure(0, weight=1)
         self.graficos_tab.columnconfigure(0, weight=1)
 
-        self.graficos_inner = tk.Frame(self.canvas_graficos, bg=COR_FUNDO)
+        self.graficos_inner = tk.Frame(self.canvas_graficos, bg=cor("painel"))
         self.canvas_graficos.create_window((0, 0), window=self.graficos_inner, anchor="nw")
         self.graficos_inner.bind(
             "<Configure>",
@@ -421,7 +456,7 @@ class ScholarVizApp(tk.Tk):
         hsb.grid(row=1, column=0, sticky="ew")
         self.tabela_tab.rowconfigure(0, weight=1)
         self.tabela_tab.columnconfigure(0, weight=1)
-        self.tree.tag_configure("par", background="#f8fafc")
+        self.tree.tag_configure("par", background=cor("painel"))
 
     def _mostrar_estado_inicial(self):
         tk.Label(
@@ -429,10 +464,14 @@ class ScholarVizApp(tk.Tk):
             text="Selecione uma biblioteca exportada ao lado e clique em\n"
                  "“Gerar visualizações” para ver os gráficos aqui.\n\n"
                  "Use a barra de filtros para refinar por título, autor,\n"
-                 "instituição, ano ou veículo.",
-            bg=COR_FUNDO, fg=COR_TEXTO_SUAVE, font=(FONTE, 12),
+                 "instituição, ano ou veículo. No canto superior direito,\n"
+                 "alterne entre os temas claro e escuro.",
+            bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 12),
         ).pack(padx=40, pady=60)
 
     def _on_error(self, exc):
-        self.status.config(text="Falha ao gerar as visualizações.")
-        messagebox.showerror("Erro", str(exc))
+        try:
+            self.status.config(text="Falha ao gerar as visualizações.")
+            messagebox.showerror("Erro", str(exc))
+        except tk.TclError:
+            pass
