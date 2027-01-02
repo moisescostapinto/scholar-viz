@@ -9,6 +9,7 @@ import argparse
 import os
 import sys
 
+from scholar_viz.citations import formatar_referencias
 from scholar_viz.filters import aplicar_filtros
 from scholar_viz.parsers import load_references
 from scholar_viz.report import generate_report
@@ -32,6 +33,11 @@ def main() -> int:
     parser.add_argument("--instituicao", help="Filtrar por instituição")
     parser.add_argument("--ano", type=int, help="Filtrar por ano exato")
     parser.add_argument("--veiculo", help="Filtrar por periódico/evento (nome exato)")
+    parser.add_argument("--citacao", choices=["abnt", "apa", "chicago", "ieee"],
+                        help="Exporta a lista de referências no formato de citação informado")
+    parser.add_argument("--saida-citacoes", metavar="ARQUIVO",
+                        help="Arquivo de saída da lista formatada "
+                             "(padrão: <nome>_<formato>.txt)")
     args = parser.parse_args()
 
     output = args.saida or os.path.splitext(args.entrada)[0] + "_relatorio.html"
@@ -52,6 +58,13 @@ def main() -> int:
             print(f"{len(saved)} gráficos exportados em PNG para: {os.path.abspath(args.png_dir)}")
             for path in saved:
                 print(f"  - {os.path.basename(path)}")
+        if args.citacao:
+            destino = (args.saida_citacoes
+                       or os.path.splitext(args.entrada)[0] + f"_{args.citacao}.txt")
+            with open(destino, "w", encoding="utf-8") as f:
+                f.write(formatar_referencias(filtradas, args.citacao))
+            print(f"Referências formatadas ({args.citacao.upper()}) salvas em: "
+                  f"{os.path.abspath(destino)}")
     except (ValueError, OSError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1

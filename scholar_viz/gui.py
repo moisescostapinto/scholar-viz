@@ -17,6 +17,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from .citations import NOMES_FORMATOS, formatar_referencias
 from .filters import aplicar_filtros, anos_disponiveis, venues_disponiveis
 from .parsers import load_references
 from .report import generate_report
@@ -169,6 +170,8 @@ class ScholarVizApp(tk.Tk):
 
         ttk.Button(parent, text="Gerar visualizações", style="Primary.TButton",
                    command=self._generate).pack(fill="x", padx=4, pady=4, ipady=6)
+        ttk.Button(parent, text="Exportar citações (ABNT, APA…)",
+                   command=self._exportar_citacoes).pack(fill="x", padx=4, pady=(0, 4))
 
         self.status = ttk.Label(parent, text="", style="Status.TLabel", wraplength=280)
         self.status.pack(anchor="w", padx=4, pady=(10, 0))
@@ -310,6 +313,66 @@ class ScholarVizApp(tk.Tk):
         path = filedialog.askdirectory(title="Selecione a pasta para os gráficos PNG")
         if path:
             self.png_dir.set(path)
+
+    # ------------------------------------------------------- citações formatadas
+    def _exportar_citacoes(self):
+        """Diálogo para exportar as referências em ABNT, APA, Chicago ou IEEE."""
+        if not self._refs:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca antes de exportar.")
+            return
+        dialogo = tk.Toplevel(self)
+        dialogo.title("Exportar referências formatadas")
+        dialogo.geometry("680x520")
+        dialogo.transient(self)
+
+        topo = ttk.Frame(dialogo)
+        topo.pack(fill="x", padx=12, pady=(12, 6))
+        ttk.Label(topo, text="Formato:").pack(side="left")
+        var_formato = tk.StringVar(value="ABNT")
+        combo = ttk.Combobox(topo, textvariable=var_formato, state="readonly", width=12,
+                             values=list(NOMES_FORMATOS.values()))
+        combo.pack(side="left", padx=(6, 12))
+
+        area = ttk.Frame(dialogo)
+        area.pack(fill="both", expand=True, padx=12, pady=(0, 6))
+        texto = tk.Text(area, wrap="word", font=(FONTE, 10),
+                        bg=cor("card"), fg=cor("texto"), insertbackground=cor("texto"))
+        scroll = ttk.Scrollbar(area, orient="vertical", command=texto.yview)
+        texto.configure(yscrollcommand=scroll.set)
+        texto.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        def salvar():
+            self._salvar_citacoes(dialogo, var_formato, texto)
+
+        ttk.Button(topo, text="Salvar como…", command=salvar).pack(side="right")
+
+        def atualizar_preview(*_):
+            chave = [k for k, v in NOMES_FORMATOS.items() if v == var_formato.get()][0]
+            conteudo = formatar_referencias(self._refs, chave)
+            texto.config(state="normal")
+            texto.delete("1.0", "end")
+            texto.insert("1.0", conteudo)
+            texto.config(state="disabled")
+
+        combo.bind("<<ComboboxSelected>>", atualizar_preview)
+        atualizar_preview()
+        combo.focus_set()
+
+    def _salvar_citacoes(self, dialogo, var_formato, widget_texto):
+        nome = var_formato.get().lower()
+        path = filedialog.asksaveasfilename(
+            parent=dialogo, title="Salvar referências formatadas",
+            defaultextension=".txt", initialfile=f"referencias_{nome}.txt",
+            filetypes=[("Texto", "*.txt")])
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(widget_texto.get("1.0", "end"))
+        messagebox.showinfo(
+            "Exportado",
+            f"Referências formatadas ({var_formato.get()}) salvas em:\n{path}",
+            parent=dialogo)
 
     # -------------------------------------------------------------- geração
     def _generate(self):

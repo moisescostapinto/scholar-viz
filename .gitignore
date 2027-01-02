@@ -10,3 +10,6 @@ dist/
 build-deb/
 dist-deb/
 *.deb
+
+# Exemplo binário gerado localmente (não versionado)
+exemplos/*.xlsx

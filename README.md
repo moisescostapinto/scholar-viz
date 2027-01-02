@@ -71,8 +71,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.4.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.4.0_all.deb
+# Baixe o arquivo scholar-viz_1.5.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.5.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -106,6 +106,20 @@ python cli.py exemplos/exemplo.bib
 python cli.py exemplos/exemplo.csv -o relatorio.html
 # ou exportando também os gráficos em PNG individual:
 python cli.py exemplos/exemplo.csv --png-dir graficos/
+```
+
+## Exportar referências formatadas
+
+O botão **Exportar citações (ABNT, APA…)** na interface abre um diálogo com
+pré-visualização e permite salvar a lista em **ABNT**, **APA**, **Chicago** ou
+**IEEE** (arquivo `.txt`, ordenado pelo sobrenome do primeiro autor; no IEEE as
+referências são numeradas).
+
+No CLI, a exportação combina com os filtros:
+
+```bash
+python cli.py biblioteca.csv --citacao abnt --saida-citacoes referencias_abnt.txt
+python cli.py biblioteca.bib --autor "silva" --citacao apa
 ```
 
 ## Gerando executáveis (PyInstaller)
@@ -145,14 +159,14 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.4.0_all.deb
+# gera dist-deb/scholar-viz_1.5.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.4.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.5.0_all.deb
 ```
 
 ## Filtros por categoria
@@ -229,6 +243,7 @@ scholar-viz/
 │   ├── models.py        # Modelo de dados (Reference)
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
 │   ├── filters.py       # Filtros por categoria (título, autor, instituição, ano, veículo)
+│   ├── citations.py     # Formatação de referências (ABNT, APA, Chicago, IEEE)
 │   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
 │   ├── report.py        # Geração do relatório HTML
 │   └── gui.py           # Interface gráfica moderna (resultados na janela)

@@ -21,7 +21,7 @@ on:
       versao:
         description: "Versão do release (ex.: 1.4.0)"
         required: true
-        default: "1.4.0"
+        default: "1.5.0"
 
 permissions:
   contents: write
