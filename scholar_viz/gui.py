@@ -37,8 +37,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
-from .ai_client import (AIConfig, PROVIDERS, generate_chart_analysis,
-                        load_ai_config, save_ai_config, test_ai_connection)
+from .ai_client import (AIConfig, PROVIDERS, fetch_available_models,
+                        generate_chart_analysis, load_ai_config,
+                        save_ai_config, test_ai_connection)
 from .citations import NOMES_FORMATOS, format_single_reference, formatar_referencias
 from .dedup import deduplicate_references, find_duplicates
 from .enrich import enrich_references
@@ -1298,7 +1299,7 @@ class ScholarVizApp(tk.Tk):
     def _abrir_config_ia(self, on_saved=None):
         dlg = tk.Toplevel(self)
         dlg.title("Configurar IA (API key)")
-        dlg.geometry("560x470")
+        dlg.geometry("590x510")
         dlg.configure(bg=cor("painel"))
         dlg.transient(self)
         dlg.grab_set()
@@ -1334,10 +1335,15 @@ class ScholarVizApp(tk.Tk):
         cb_prov = ttk.Combobox(form, textvariable=var_prov, values=prov_labels, state="readonly")
         cb_prov.pack(fill="x", pady=(2, 8))
 
-        ttk.Label(form, text="Modelo", style="CardMuted.TLabel").pack(anchor="w")
-        cb_model = ttk.Combobox(form, textvariable=var_model,
+        ttk.Label(form, text="Modelo (escolha na lista, busque da API ou digite qualquer ID novo)",
+                  style="CardMuted.TLabel").pack(anchor="w")
+        model_row = ttk.Frame(form, style="Card.TFrame")
+        model_row.pack(fill="x", pady=(2, 8))
+        cb_model = ttk.Combobox(model_row, textvariable=var_model,
                                 values=PROVIDERS.get(self._ai_config.provider, PROVIDERS["openai"])["models"])
-        cb_model.pack(fill="x", pady=(2, 8))
+        cb_model.pack(side="left", fill="x", expand=True)
+        btn_fetch = ttk.Button(model_row, text="Atualizar modelos")
+        btn_fetch.pack(side="left", padx=(6, 0))
 
         ttk.Label(form, text="API Key", style="CardMuted.TLabel").pack(anchor="w")
         key_row = ttk.Frame(form, style="Card.TFrame")
@@ -1361,8 +1367,9 @@ class ScholarVizApp(tk.Tk):
 
         ttk.Label(
             form,
-            text="Segurança: sua chave de API nunca é salva em projetos .sviz, HTML ou PDF.",
-            style="CardMuted.TLabel", wraplength=480
+            text="Compatível com modelos mais recentes (raciocínio, max_completion_tokens e busca ao vivo). "
+                 "Sua chave nunca é salva em .sviz, HTML ou PDF.",
+            style="CardMuted.TLabel", wraplength=520
         ).pack(anchor="w", pady=(0, 8))
 
         status_lbl = tk.Label(card, text="", bg=cor("card"), fg=cor("texto_suave"),
@@ -1387,6 +1394,37 @@ class ScholarVizApp(tk.Tk):
                 base_url=var_url.get().strip(),
                 remember_key=bool(var_remember.get()),
             )
+
+        def _buscar_modelos():
+            cfg = _build_cfg()
+            btn_fetch.config(state="disabled", text="Buscando…")
+            status_lbl.config(text=f"Consultando modelos disponíveis em {cfg.provider_label()}…",
+                              fg=cor("texto_suave"))
+
+            def wk():
+                try:
+                    models = fetch_available_models(cfg)
+
+                    def _ok():
+                        btn_fetch.config(state="normal", text="Atualizar modelos")
+                        cb_model["values"] = models
+                        if var_model.get().strip() not in models and models:
+                            var_model.set(models[0])
+                        status_lbl.config(
+                            text=f"{len(models)} modelo(s) carregado(s) diretamente da API de {cfg.provider_label()}.",
+                            fg="#0D9488",
+                        )
+
+                    self.after(0, _ok)
+                except Exception as exc:
+                    def _err(e=exc):
+                        btn_fetch.config(state="normal", text="Atualizar modelos")
+                        status_lbl.config(text=f"Não foi possível listar modelos: {e}", fg="#DC2626")
+                    self.after(0, _err)
+
+            threading.Thread(target=wk, daemon=True).start()
+
+        btn_fetch.config(command=_buscar_modelos)
 
         def _testar():
             cfg = _build_cfg()
