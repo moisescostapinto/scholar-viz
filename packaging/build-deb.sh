@@ -67,6 +67,7 @@ Name=Scholar Viz
 Comment=Visualizações para biblioteca exportada do Google Acadêmico
 Exec=scholar-viz
 Icon=scholar-viz
+StartupWMClass=Scholarviz
 Terminal=false
 Categories=Science;Education;Utility;
 Keywords=academic;references;bibliography;visualization;

@@ -31,7 +31,10 @@ FONTE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 
 class ScholarVizApp(tk.Tk):
     def __init__(self):
-        super().__init__()
+        # className/appname corrigem o WM_CLASS do Tkinter: sem isso o
+        # alternador de janelas do Linux mostra "Tk" em vez do nome do app.
+        super().__init__(className="Scholarviz")
+        self.tk.call("tk", "appname", "Scholar Viz")
         self.title("Scholar Viz — Versão Beta")
         self.geometry("1200x800")
         self.minsize(1100, 620)
