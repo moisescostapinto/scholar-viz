@@ -119,7 +119,7 @@ class InteractiveChartCard(tk.Frame):
 
     def _build_chrome(self):
         self.cab = tk.Frame(self, bg=cor("card"))
-        self.cab.pack(fill="x", padx=14, pady=(10, 4))
+        self.cab.pack(fill="x", padx=16, pady=(12, 6))
 
         self.lbl_title = tk.Label(
             self.cab, text=self.title_text, bg=cor("card"), fg=cor("texto"),

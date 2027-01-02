@@ -43,51 +43,51 @@ study paper analysis results method data approach research
 TEMAS = {
     "claro": {
         "card": "#FFFFFF",
-        "painel": "#F4F6FA",
+        "painel": "#F6F8FC",
         "texto": "#0F172A",
-        "texto_suave": "#475569",
-        "primaria": "#1D4ED8",
-        "primaria_escuro": "#1E40AF",
+        "texto_suave": "#64748B",
+        "primaria": "#2563EB",
+        "primaria_escuro": "#1D4ED8",
         "secundaria": "#5B46E8",
         "destaque": "#0EA5E9",
         "amber": "#D97706",
         "teal": "#0D9488",
         "verde": "#0D9488",
-        "grade": "#DCE3EE",
+        "grade": "#E2E8F0",
         "arestas": "#64748B",
         "borda_no": "#FFFFFF",
         "anel_foco": "#93C5FD",
         "anel_amber": "#FCD34D",
-        "cabecalho_inicio": "#1D4ED8",
-        "cabecalho_meio": "#3B47E0",
-        "cabecalho_fim": "#5B46E8",
-        "serie": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706", "#64748B"],
+        "cabecalho_inicio": "#1E40AF",
+        "cabecalho_meio": "#2563EB",
+        "cabecalho_fim": "#4F46E5",
+        "serie": ["#2563EB", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706", "#64748B"],
         "nuvem_fundo": "#FFFFFF",
-        "nuvem_cores": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706"],
+        "nuvem_cores": ["#2563EB", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706"],
         "heat_cmap": "Blues",
     },
     "escuro": {
-        "card": "#131D31",
-        "painel": "#0B1221",
+        "card": "#151F35",
+        "painel": "#0D1424",
         "texto": "#F1F5F9",
         "texto_suave": "#94A3B8",
         "primaria": "#3B82F6",
-        "primaria_escuro": "#1D4ED8",
+        "primaria_escuro": "#2563EB",
         "secundaria": "#818CF8",
         "destaque": "#38BDF8",
         "amber": "#F59E0B",
         "teal": "#14B8A6",
         "verde": "#14B8A6",
-        "grade": "#24324D",
+        "grade": "#26334D",
         "arestas": "#64748B",
-        "borda_no": "#0B1221",
+        "borda_no": "#0D1424",
         "anel_foco": "#60A5FA",
         "anel_amber": "#F59E0B",
-        "cabecalho_inicio": "#1D4ED8",
-        "cabecalho_meio": "#3B47E0",
-        "cabecalho_fim": "#5B46E8",
+        "cabecalho_inicio": "#172554",
+        "cabecalho_meio": "#1E3A8A",
+        "cabecalho_fim": "#3730A3",
         "serie": ["#3B82F6", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B", "#94A3B8"],
-        "nuvem_fundo": "#131D31",
+        "nuvem_fundo": "#151F35",
         "nuvem_cores": ["#60A5FA", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B"],
         "heat_cmap": "YlGnBu",
     },
@@ -120,18 +120,19 @@ def _novo_fig(figsize):
 
 
 def _estilizar_ax(ax, titulo, xlabel=None, ylabel=None, grid_axis=None):
-    ax.set_title(titulo, fontsize=12.5, fontweight="bold", color=cor("texto"), pad=11)
+    ax.set_title(titulo, fontsize=12.0, fontweight="bold", color=cor("texto"), pad=12, loc="left")
     if xlabel:
-        ax.set_xlabel(xlabel, color=cor("texto_suave"), fontsize=9.5)
+        ax.set_xlabel(xlabel, color=cor("texto_suave"), fontsize=9.2, labelpad=6)
     if ylabel:
-        ax.set_ylabel(ylabel, color=cor("texto_suave"), fontsize=9.5)
-    ax.tick_params(colors=cor("texto_suave"), labelsize=8.8)
+        ax.set_ylabel(ylabel, color=cor("texto_suave"), fontsize=9.2, labelpad=6)
+    ax.tick_params(colors=cor("texto_suave"), labelsize=8.6, length=0, pad=5)
     for spine in ax.spines.values():
         spine.set_color(cor("grade"))
+        spine.set_linewidth(0.8)
     ax.spines[["top", "right"]].set_visible(False)
     if grid_axis:
-        ax.grid(axis=grid_axis, linestyle="--", linewidth=0.7,
-                alpha=0.65, color=cor("grade"))
+        ax.grid(axis=grid_axis, linestyle="-", linewidth=0.65,
+                alpha=0.55, color=cor("grade"))
         ax.set_axisbelow(True)
 
 
