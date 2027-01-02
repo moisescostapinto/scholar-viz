@@ -1,19 +1,28 @@
-"""Interface gráfica moderna do Scholar Viz (Tkinter + ttk).
-
-Todo o resultado aparece dentro da própria janela: cartões KPI, gráficos em
-alta nitidez, rede de coautoria interativa e tabela ordenável de referências.
-O navegador não é utilizado (exceto ao abrir o manual no menu Ajuda).
+"""Interface gráfica moderna e interativa do Scholar Viz (Tkinter + ttk).
 
 Recursos:
-- Cabeçalho com gradiente oficial Scholar Viz, símbolo vetorial e alternância
-  de tema claro/escuro sem perder a aba ativa nem a rolagem
-- Barra lateral agrupada em 3 cartões (Fonte, Saída e Filtros) com rolagem
-  global pelo mouse e contador de filtros ativos
-- 5 cartões KPI com destaque âmbar para Citações
-- Aba Rede interativa com destaque de vizinhos no hover, anel de foco nos
-  clusters expandidos, legenda e botão Recolher todos
-- Tabela de referências com ordenação clicável por coluna
-- Exportação de referências formatadas (ABNT, APA, Chicago, IEEE)
+- Cabeçalho oficial Scholar Viz com gradiente, marcador azul no lema e
+  alternância claro/escuro por ícone (lua/sol) com tooltip, sem ImageTk
+- Importação de múltiplos arquivos (.bib, .ris, .csv, .txt, .xlsx, .xls),
+  mesclagem adicional e deduplicação inteligente (DOI + similaridade)
+- Projetos salvos (.sviz) para guardar biblioteca, filtros, triagem e notas
+- Filtros combináveis (título, autor, instituição, palavra-chave, ano exato
+  ou faixa, citações mínimas, veículo, tipo, idioma e triagem) + chips
+  removíveis sincronizados com cross-filtering nos gráficos
+- 5 KPIs principais + faixa de métricas bibliométricas (Índice h, i10,
+  média de autores, coautoria % e crescimento anual CAGR)
+- Aba Gráficos: cartões interativos Matplotlib TkAgg (hover, clique para
+  filtrar, Top N, escala log, tela cheia com zoom/pan e baixar PNG)
+- Aba Análise Avançada: Dispersão Citações x Ano, Evolução Temática,
+  Heatmap Autor x Ano, Lei de Bradford, Lei de Lotka, Coocorrência e
+  Nuvem comparativa de períodos
+- Aba Rede interativa: modos Coautoria, Palavras-chave e Instituições,
+  comunidades, zoom/pan/arraste, busca, vínculo mínimo e evolução temporal
+- Aba Referências: ordenação clicável por coluna + painel de detalhes com
+  DOI/URL clicável, resumo completo, triagem (Incluir/Talvez/Excluir),
+  notas e cópia de citação (ABNT, APA, Chicago, IEEE) em 1 clique
+- Enriquecimento opcional online via OpenAlex / CrossRef (explícito,
+  desligado por padrão)
 """
 import io
 import math
@@ -28,15 +37,20 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import __version__
-from .citations import NOMES_FORMATOS, formatar_referencias
-from .filters import aplicar_filtros, anos_disponiveis, venues_disponiveis
+from .citations import NOMES_FORMATOS, format_single_reference, formatar_referencias
+from .dedup import deduplicate_references, find_duplicates
+from .enrich import enrich_references
+from .exporters import export_references
+from .filters import (anos_disponiveis, aplicar_filtros, doc_types_disponiveis,
+                      idiomas_disponiveis, venues_disponiveis)
+from .interactive_charts import InteractiveChartCard
+from .models import TRIAGE_LABELS
 from .network_view import NetworkCanvas
-from .parsers import load_references
+from .parsers import load_multiple_references, load_references
+from .project import load_project, save_project
 from .report import generate_report
-from .visualize import (CHART_BUILDERS, compute_stats, cor,
-                        export_charts_png, set_dark_mode)
-
-import matplotlib.pyplot as plt  # backend Agg já definido pelo visualize
+from .visualize import (ADVANCED_CHART_BUILDERS, CHART_BUILDERS, compute_stats,
+                        cor, export_charts_png, set_dark_mode)
 
 try:
     from PIL import Image, ImageDraw
@@ -55,7 +69,6 @@ FONTE = "DM Sans" if sys.platform != "win32" else "Segoe UI"
 
 
 def _asset_path(*parts: str) -> str:
-    """Resolve caminhos de assets tanto em desenvolvimento quanto no PyInstaller."""
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         base = sys._MEIPASS
     else:
@@ -84,12 +97,11 @@ def _hex_to_rgb(h: str):
 
 class ScholarVizApp(tk.Tk):
     def __init__(self):
-        # className/appname corrigem o WM_CLASS do Tkinter no Linux.
         super().__init__(className="Scholarviz")
         self.tk.call("tk", "appname", "Scholar Viz")
         self.title(f"Scholar Viz v{__version__} (Beta)")
-        self.geometry("1240x820")
-        self.minsize(1100, 640)
+        self.geometry("1300x860")
+        self.minsize(1120, 680)
 
         self.escuro = False
         self._window_icon_ref = None
@@ -104,38 +116,50 @@ class ScholarVizApp(tk.Tk):
         self.output_path = tk.StringVar()
         self.png_dir = tk.StringVar()
         self.export_png = tk.BooleanVar(value=False)
+        self.incluir_resumo = tk.BooleanVar(value=False)
 
-        # Filtros
+        # Filtros combináveis
         self.f_titulo = tk.StringVar()
         self.f_autor = tk.StringVar()
         self.f_instituicao = tk.StringVar()
+        self.f_palavra = tk.StringVar()
         self.f_ano = tk.StringVar(value="Todos")
+        self.f_ano_min = tk.StringVar()
+        self.f_ano_max = tk.StringVar()
+        self.f_cit_min = tk.StringVar()
         self.f_venue = tk.StringVar(value="Todos")
+        self.f_doc_type = tk.StringVar(value="Todos")
+        self.f_language = tk.StringVar(value="Todos")
+        self.f_triage = tk.StringVar(value="Todos")
 
-        self._refs = []              # biblioteca carregada (completa)
-        self._filtradas_atuais = []  # subconjunto exibido na janela
-        self._filtro_seq = 0         # controle de resultados obsoletos
-        self._filtro_job = None      # debounce da digitação
+        self._source_files = []
+        self._refs = []
+        self._filtradas_atuais = []
+        self._tree_ref_map = {}      # iid -> Reference
+        self._selected_ref = None
+        self._filtro_job = None
         self._info_export = ""
+        self._last_report_path = ""
+        self._adv_dirty = True
 
-        # Estado de ordenação da tabela
+        # Ordenação da tabela
         self._sort_col = "ano"
         self._sort_rev = True
 
-        self._chart_images = []  # mantém as PhotoImage vivas
         self._temp_dir = tempfile.mkdtemp(prefix="scholar-viz-")
         self._stats_labels = {}
+        self._sec_labels = {}
         self._kpi_cards = []
         self._sidebar_cards = []
-        self._tk_labels = []
-        self._chart_cards = []
-        self._format_chips = []
+        self._chart_widgets = []
+        self._adv_widgets = []
         self._col_titles = {
             "titulo": "Título",
             "autores": "Autores",
             "ano": "Ano",
             "local": "Local",
             "citacoes": "Citações",
+            "triagem": "Triagem",
         }
 
         self._definir_icone_janela()
@@ -191,7 +215,6 @@ class ScholarVizApp(tk.Tk):
         grade = cor("grade")
 
         self.configure(bg=painel)
-        # Lista suspensa do Combobox acompanha o tema ativo
         self.option_add("*TCombobox*Listbox.background", card)
         self.option_add("*TCombobox*Listbox.foreground", texto)
         self.option_add("*TCombobox*Listbox.selectBackground", primaria)
@@ -199,28 +222,28 @@ class ScholarVizApp(tk.Tk):
 
         style.configure("TFrame", background=painel)
         style.configure("Card.TFrame", background=card)
-        style.configure("TLabel", background=painel, foreground=texto, font=(FONTE, 10))
-        style.configure("Card.TLabel", background=card, foreground=texto, font=(FONTE, 10))
+        style.configure("TLabel", background=painel, foreground=texto, font=(FONTE, 9))
+        style.configure("Card.TLabel", background=card, foreground=texto, font=(FONTE, 9))
         style.configure("CardMuted.TLabel", background=card, foreground=suave, font=(FONTE, 8))
         style.configure("Secao.TLabel", background=card, foreground=texto, font=(FONTE, 10, "bold"))
-        style.configure("Status.TLabel", background=painel, foreground=suave, font=(FONTE, 9))
+        style.configure("Status.TLabel", background=painel, foreground=suave, font=(FONTE, 8))
 
         style.configure("TCheckbutton", background=card, foreground=texto, font=(FONTE, 9))
         style.map("TCheckbutton",
                   background=[("active", card)],
                   foreground=[("disabled", suave), ("active", texto)])
 
-        style.configure("TEntry", font=(FONTE, 10), fieldbackground=painel,
+        style.configure("TEntry", font=(FONTE, 9), fieldbackground=painel,
                         foreground=texto, bordercolor=grade, lightcolor=grade,
-                        darkcolor=grade, insertcolor=texto, padding=4)
+                        darkcolor=grade, insertcolor=texto, padding=3)
         style.map("TEntry",
                   fieldbackground=[("disabled", card)],
                   foreground=[("disabled", suave)],
                   bordercolor=[("focus", primaria)])
 
-        style.configure("TCombobox", font=(FONTE, 10), fieldbackground=painel,
+        style.configure("TCombobox", font=(FONTE, 9), fieldbackground=painel,
                         background=grade, foreground=texto, arrowcolor=texto,
-                        bordercolor=grade, padding=4)
+                        bordercolor=grade, padding=3)
         style.map("TCombobox",
                   fieldbackground=[("readonly", painel), ("disabled", card)],
                   foreground=[("readonly", texto), ("disabled", suave)],
@@ -228,40 +251,39 @@ class ScholarVizApp(tk.Tk):
                   selectforeground=[("readonly", texto)])
 
         style.configure("TButton", font=(FONTE, 9), background=painel,
-                        foreground=texto, bordercolor=grade, padding=(10, 6))
+                        foreground=texto, bordercolor=grade, padding=(8, 5))
         style.map("TButton",
                   background=[("active", grade), ("disabled", card)],
                   foreground=[("disabled", suave)])
 
         style.configure("Secondary.TButton", font=(FONTE, 9, "bold"),
                         background=card, foreground=primaria, bordercolor=primaria,
-                        padding=(10, 8))
+                        padding=(10, 7))
         style.map("Secondary.TButton",
                   background=[("active", grade), ("pressed", grade)],
                   foreground=[("active", primaria_esc)])
 
         style.configure("Primary.TButton", background=primaria, foreground="#FFFFFF",
-                        bordercolor=primaria, font=(FONTE, 10, "bold"), padding=(12, 9))
+                        bordercolor=primaria, font=(FONTE, 10, "bold"), padding=(10, 8))
         style.map("Primary.TButton",
                   background=[("active", primaria_esc), ("pressed", primaria_esc)],
                   foreground=[("active", "#FFFFFF")])
 
         style.configure("TNotebook", background=painel, borderwidth=0)
-        style.configure("TNotebook.Tab", font=(FONTE, 10, "bold"),
-                        background=painel, foreground=suave, padding=[16, 9],
+        style.configure("TNotebook.Tab", font=(FONTE, 9, "bold"),
+                        background=painel, foreground=suave, padding=[14, 8],
                         bordercolor=grade)
         style.map("TNotebook.Tab",
                   background=[("selected", card), ("active", grade)],
                   foreground=[("selected", primaria), ("active", texto)])
 
-        style.configure("Treeview", font=(FONTE, 9), rowheight=29,
+        style.configure("Treeview", font=(FONTE, 9), rowheight=27,
                         background=card, fieldbackground=card,
                         foreground=texto, bordercolor=grade)
         style.configure("Treeview.Heading", font=(FONTE, 9, "bold"),
                         background=painel, foreground=texto,
-                        bordercolor=grade, relief="flat", padding=(8, 7))
-        style.map("Treeview.Heading",
-                  background=[("active", grade)])
+                        bordercolor=grade, relief="flat", padding=(6, 6))
+        style.map("Treeview.Heading", background=[("active", grade)])
         style.map("Treeview",
                   background=[("selected", primaria)],
                   foreground=[("selected", "#FFFFFF")])
@@ -280,13 +302,15 @@ class ScholarVizApp(tk.Tk):
         self._construir_sidebar(body)
 
         main = ttk.Frame(body)
-        main.pack(side="left", fill="both", expand=True, padx=(10, 14), pady=12)
+        main.pack(side="left", fill="both", expand=True, padx=(10, 14), pady=10)
         self._construir_area_principal(main)
         self._construir_menu()
         self.bind("<Control-n>", lambda e: self._nova_janela())
+        self.bind("<Control-s>", lambda e: self._salvar_projeto())
+        self.bind("<Control-o>", lambda e: self._abrir_projeto())
 
+    # ---------------------------------------------------------------- header
     def _criar_icone_tema(self, modo_escuro: bool, size: int = 22):
-        """Gera ícones vetoriais nítidos (lua/sol) via PIL com supersampling."""
         if not _HAS_PIL:
             return None
         scale = 4
@@ -296,8 +320,7 @@ class ScholarVizApp(tk.Tk):
         cx = cy = s / 2.0
 
         if modo_escuro:
-            # Sol (quando em modo escuro, clicar volta ao modo claro)
-            cor_sol = (253, 224, 71, 255)  # âmbar claro #FDE047
+            cor_sol = (253, 224, 71, 255)
             r = s * 0.22
             d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=cor_sol)
             r_in = s * 0.31
@@ -314,13 +337,11 @@ class ScholarVizApp(tk.Tk):
                 d.ellipse((x1 - cap, y1 - cap, x1 + cap, y1 + cap), fill=cor_sol)
                 d.ellipse((x2 - cap, y2 - cap, x2 + cap, y2 + cap), fill=cor_sol)
         else:
-            # Lua crescente (quando em modo claro, clicar ativa o modo escuro)
-            cor_lua = (248, 250, 252, 255)  # branco gelo #F8FAFC
+            cor_lua = (248, 250, 252, 255)
             mask = Image.new("L", (s, s), 0)
             md = ImageDraw.Draw(mask)
             r_ext = s * 0.36
             md.ellipse((cx - r_ext, cy - r_ext, cx + r_ext, cy + r_ext), fill=255)
-            # Recorte deslocado para formar a lua crescente
             r_cut = s * 0.31
             ox = cx + s * 0.17
             oy = cy - s * 0.13
@@ -367,18 +388,9 @@ class ScholarVizApp(tk.Tk):
 
     def _retangulo_arredondado_canvas(self, canvas, x1, y1, x2, y2, r=8, **kwargs):
         pts = [
-            x1 + r, y1,
-            x2 - r, y1,
-            x2, y1,
-            x2, y1 + r,
-            x2, y2 - r,
-            x2, y2,
-            x2 - r, y2,
-            x1 + r, y2,
-            x1, y2,
-            x1, y2 - r,
-            x1, y1 + r,
-            x1, y1,
+            x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+            x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+            x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
         ]
         return canvas.create_polygon(pts, smooth=True, **kwargs)
 
@@ -419,7 +431,6 @@ class ScholarVizApp(tk.Tk):
         h = 86
         c.delete("all")
 
-        # Gradiente horizontal oficial Cobalto -> Índigo
         if _HAS_PIL:
             r1, g1, b1 = _hex_to_rgb(cor("cabecalho_inicio"))
             r2, g2, b2 = _hex_to_rgb(cor("cabecalho_fim"))
@@ -461,7 +472,6 @@ class ScholarVizApp(tk.Tk):
             )
             c.tag_lower(pr, pt)
 
-        # Lema com marcador azul escuro para leitura nítida
         lema = c.create_text(
             tx + 10, 60, anchor="w",
             text="Visualizações bibliográficas, coautoria e citações offline",
@@ -480,12 +490,24 @@ class ScholarVizApp(tk.Tk):
     # ------------------------------------------------------------------ menu
     def _construir_menu(self):
         menubar = tk.Menu(self, bg=cor("card"), fg=cor("texto"))
-        menu_arquivo = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
-        menu_arquivo.add_command(label="Nova aba", accelerator="Ctrl+N",
-                                 command=self._nova_janela)
-        menu_arquivo.add_separator()
-        menu_arquivo.add_command(label="Sair", command=self.destroy)
-        menubar.add_cascade(label="Arquivo", menu=menu_arquivo)
+        menu_arq = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
+        menu_arq.add_command(label="Nova janela", accelerator="Ctrl+N", command=self._nova_janela)
+        menu_arq.add_separator()
+        menu_arq.add_command(label="Abrir projeto (.sviz)…", accelerator="Ctrl+O", command=self._abrir_projeto)
+        menu_arq.add_command(label="Salvar projeto (.sviz)…", accelerator="Ctrl+S", command=self._salvar_projeto)
+        menu_arq.add_separator()
+        menu_arq.add_command(label="Adicionar/mesclar arquivos…", command=self._adicionar_arquivos)
+        menu_arq.add_command(label="Exportar recorte (.bib/.ris/.csv/.xlsx)…", command=self._exportar_dataset)
+        menu_arq.add_separator()
+        menu_arq.add_command(label="Sair", command=self.destroy)
+        menubar.add_cascade(label="Arquivo", menu=menu_arq)
+
+        menu_ferr = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
+        menu_ferr.add_command(label="Detectar e mesclar duplicatas…", command=self._abrir_dedup_dialog)
+        menu_ferr.add_command(label="Enriquecer metadados (OpenAlex/CrossRef)…", command=self._enriquecer_online)
+        menu_ferr.add_separator()
+        menu_ferr.add_command(label="Abrir relatório HTML interativo", command=self._abrir_relatorio_html)
+        menubar.add_cascade(label="Ferramentas", menu=menu_ferr)
 
         menu_ajuda = tk.Menu(menubar, tearoff=0, bg=cor("card"), fg=cor("texto"))
         menu_ajuda.add_command(label="Manual", command=self._abrir_manual)
@@ -494,7 +516,6 @@ class ScholarVizApp(tk.Tk):
         self.config(menu=menubar)
 
     def _nova_janela(self):
-        """Abre uma nova janela do Scholar Viz para uma nova análise."""
         if getattr(sys, "frozen", False):
             subprocess.Popen([sys.executable])
         else:
@@ -507,14 +528,14 @@ class ScholarVizApp(tk.Tk):
         messagebox.showinfo(
             "Sobre o Scholar Viz",
             f"Scholar Viz: Versão Beta\nVersão {__version__}\n\n"
-            "Visualizações para bibliotecas de referências "
-            "(Google Acadêmico, Zotero e Mendeley).\n\n"
-            "Contribuído por: Moisés Costa Pinto (@moisescostapinto)\n"
-            "Licença: MIT",
+            "Análise bibliométrica interativa para bibliotecas do "
+            "Google Acadêmico, Zotero e Mendeley.\n\n"
+            "Offline-first com enriquecimento opcional via OpenAlex/CrossRef.\n"
+            "Contribuído por: Moisés Costa Pinto (@moisescostapinto)\nLicença: MIT",
             parent=self)
 
+    # ------------------------------------------------------------------ tema
     def _aplicar_tema(self):
-        """Reaplica cores claro/escuro preservando aba ativa, scroll e filtros."""
         self._configurar_estilo()
         self._atualizar_botao_tema()
         self._esconder_tooltip_tema()
@@ -522,53 +543,59 @@ class ScholarVizApp(tk.Tk):
         self.sidebar_canvas.configure(bg=cor("painel"))
         self.canvas_graficos.configure(bg=cor("painel"))
         self.graficos_inner.configure(bg=cor("painel"))
-        self.tree.tag_configure("par", background=cor("painel"))
+        self.canvas_adv.configure(bg=cor("painel"))
+        self.adv_inner.configure(bg=cor("painel"))
+        self.chips_bar.configure(bg=cor("painel"))
+        self.sec_strip.configure(bg=cor("card"), highlightbackground=cor("grade"))
+        for lbl in self._sec_labels.values():
+            lbl.configure(bg=cor("card"), fg=cor("texto"))
+        self.detail_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
+        self.detail_title.configure(bg=cor("card"), fg=cor("texto"))
+        self.detail_meta.configure(bg=cor("card"), fg=cor("texto_suave"))
+        self.detail_abstract.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
+        self.detail_notes.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
+
+        self._configurar_tags_tabela()
 
         for card_frame in self._sidebar_cards:
             card_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
-        for kpi_box, _accent_key, num_lbl, rot_lbl in self._kpi_cards:
+        for kpi_box, accent_key, num_lbl, rot_lbl in self._kpi_cards:
             kpi_box.configure(bg=cor("card"), highlightbackground=cor("grade"))
-            num_lbl.configure(bg=cor("card"), fg=cor(_accent_key))
+            num_lbl.configure(bg=cor("card"), fg=cor(accent_key))
             rot_lbl.configure(bg=cor("card"), fg=cor("texto_suave"))
-        for gcard, gcab, glbl in self._chart_cards:
-            gcard.configure(bg=cor("card"), highlightbackground=cor("grade"))
-            gcab.configure(bg=cor("card"))
-            glbl.configure(bg=cor("card"), fg=cor("texto"))
 
         self._construir_menu()
         self.network_view.aplicar_tema()
 
         if self._refs:
+            self._adv_dirty = True
             self._refrescar()
         else:
             self._mostrar_estado_inicial()
 
     def alternar_tema(self):
-        """Alterna claro/escuro in-place sem destruir os widgets."""
         self.escuro = not self.escuro
         set_dark_mode(self.escuro)
-        self._filtro_seq += 1  # invalida atualizações pendentes
         self._aplicar_tema()
 
     # ------------------------------------------------------- barra lateral
     def _novo_card_sidebar(self, parent, titulo: str, badge_var=None):
         box = tk.Frame(parent, bg=cor("card"), highlightbackground=cor("grade"),
                        highlightthickness=1, bd=0)
-        box.pack(fill="x", padx=(2, 6), pady=(0, 10))
+        box.pack(fill="x", padx=(2, 6), pady=(0, 8))
         self._sidebar_cards.append(box)
         topo = ttk.Frame(box, style="Card.TFrame")
-        topo.pack(fill="x", padx=12, pady=(10, 6))
+        topo.pack(fill="x", padx=11, pady=(8, 4))
         ttk.Label(topo, text=titulo, style="Secao.TLabel").pack(side="left")
         if badge_var is not None:
             ttk.Label(topo, textvariable=badge_var, style="CardMuted.TLabel").pack(side="right")
         corpo = ttk.Frame(box, style="Card.TFrame")
-        corpo.pack(fill="x", padx=12, pady=(0, 12))
+        corpo.pack(fill="x", padx=11, pady=(0, 10))
         return corpo
 
     def _construir_sidebar(self, parent):
-        # Sidebar rolável: em janelas baixas nenhum controle fica cortado
-        container = ttk.Frame(parent, width=304)
-        container.pack(side="left", fill="y", padx=(12, 0), pady=12)
+        container = ttk.Frame(parent, width=308)
+        container.pack(side="left", fill="y", padx=(12, 0), pady=10)
         container.pack_propagate(False)
         canvas = tk.Canvas(container, bg=cor("painel"), highlightthickness=0)
         scroll = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
@@ -579,48 +606,62 @@ class ScholarVizApp(tk.Tk):
 
         inner = ttk.Frame(canvas)
         item = canvas.create_window((0, 0), window=inner, anchor="nw")
-        inner.bind("<Configure>",
-                   lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind("<Configure>", lambda e: canvas.itemconfig(item, width=e.width))
 
         # Bloco 1: Fonte de dados
         c1 = self._novo_card_sidebar(inner, "1. Fonte de dados")
-        ttk.Label(c1, text="Arquivo (.bib, .ris, .csv, .txt, .xlsx)",
+        ttk.Label(c1, text="Um ou mais arquivos (.bib, .ris, .csv, .txt, .xlsx)",
                   style="CardMuted.TLabel").pack(anchor="w")
-        ttk.Entry(c1, textvariable=self.input_path).pack(fill="x", pady=(3, 6))
-        ttk.Button(c1, text="Procurar arquivo…", command=self._choose_input).pack(fill="x")
+        ttk.Entry(c1, textvariable=self.input_path).pack(fill="x", pady=(2, 5))
+        row_btn1 = ttk.Frame(c1, style="Card.TFrame")
+        row_btn1.pack(fill="x")
+        ttk.Button(row_btn1, text="Selecionar…", command=self._choose_input).pack(
+            side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(row_btn1, text="+ Mesclar", command=self._adicionar_arquivos).pack(
+            side="left", padx=(0, 0))
+        row_btn2 = ttk.Frame(c1, style="Card.TFrame")
+        row_btn2.pack(fill="x", pady=(5, 0))
+        ttk.Button(row_btn2, text="Deduplicar", command=self._abrir_dedup_dialog).pack(
+            side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(row_btn2, text="Enriquecer ↗", command=self._enriquecer_online).pack(
+            side="left")
 
         # Bloco 2: Saída e exportações
         c2 = self._novo_card_sidebar(inner, "2. Saída e exportações")
-        ttk.Label(c2, text="Relatório HTML (salvo em disco)",
+        ttk.Label(c2, text="Relatório HTML interativo (offline)",
                   style="CardMuted.TLabel").pack(anchor="w")
-        ttk.Entry(c2, textvariable=self.output_path).pack(fill="x", pady=(3, 6))
-        ttk.Button(c2, text="Escolher destino…", command=self._choose_output).pack(
-            fill="x", pady=(0, 8))
+        ttk.Entry(c2, textvariable=self.output_path).pack(fill="x", pady=(2, 5))
+        row_out = ttk.Frame(c2, style="Card.TFrame")
+        row_out.pack(fill="x", pady=(0, 6))
+        ttk.Button(row_out, text="Destino…", command=self._choose_output).pack(
+            side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(row_out, text="Abrir HTML", command=self._abrir_relatorio_html).pack(side="left")
         ttk.Checkbutton(c2, text="Exportar gráficos em PNG",
                         variable=self.export_png, command=self._toggle_png_dir).pack(anchor="w")
         self.png_entry = ttk.Entry(c2, textvariable=self.png_dir, state="disabled")
-        self.png_entry.pack(fill="x", pady=(4, 5))
+        self.png_entry.pack(fill="x", pady=(3, 4))
         self.png_button = ttk.Button(c2, text="Escolher pasta…",
                                      command=self._choose_png_dir, state="disabled")
         self.png_button.pack(fill="x")
 
-        # Bloco 3: Filtros com contador
+        # Bloco 3: Filtros combináveis
         self.filtros_badge = tk.StringVar(value="")
         c3 = self._novo_card_sidebar(inner, "3. Filtros", badge_var=self.filtros_badge)
         self._construir_filtros(c3)
 
         # CTAs principais
         ttk.Button(inner, text="Gerar visualizações", style="Primary.TButton",
-                   command=self._generate).pack(fill="x", padx=(2, 6), pady=(2, 6))
+                   command=self._generate).pack(fill="x", padx=(2, 6), pady=(2, 5))
         ttk.Button(inner, text="Exportar citações (ABNT, APA…)",
                    style="Secondary.TButton",
-                   command=self._exportar_citacoes).pack(fill="x", padx=(2, 6), pady=(0, 8))
+                   command=self._exportar_citacoes).pack(fill="x", padx=(2, 6), pady=(0, 5))
+        ttk.Button(inner, text="Exportar recorte (.bib/.ris/.csv/.xlsx)",
+                   command=self._exportar_dataset).pack(fill="x", padx=(2, 6), pady=(0, 6))
 
-        self.status = ttk.Label(inner, text="", style="Status.TLabel", wraplength=272)
-        self.status.pack(anchor="w", padx=(4, 6), pady=(2, 6))
+        self.status = ttk.Label(inner, text="", style="Status.TLabel", wraplength=274)
+        self.status.pack(anchor="w", padx=(4, 6), pady=(2, 8))
 
-        # Rola a sidebar com o mouse em qualquer widget dela
         def rolar(e):
             para_cima = (getattr(e, "num", None) == 4) or (getattr(e, "delta", 0) > 0)
             canvas.yview_scroll(-1 if para_cima else 1, "units")
@@ -636,98 +677,379 @@ class ScholarVizApp(tk.Tk):
 
     # ---------------------------------------------------------------- filtros
     def _construir_filtros(self, parent):
-        for rotulo, var in [("Título", self.f_titulo), ("Autor", self.f_autor),
-                            ("Instituição", self.f_instituicao)]:
+        for rotulo, var in [
+            ("Título", self.f_titulo),
+            ("Autor", self.f_autor),
+            ("Instituição", self.f_instituicao),
+            ("Palavra-chave", self.f_palavra),
+        ]:
             ttk.Label(parent, text=rotulo, style="CardMuted.TLabel").pack(anchor="w")
             entry = ttk.Entry(parent, textvariable=var)
-            entry.pack(fill="x", pady=(2, 5))
+            entry.pack(fill="x", pady=(1, 4))
             entry.bind("<KeyRelease>", self._agendar_filtro)
-        ttk.Label(parent, text="Ano", style="CardMuted.TLabel").pack(anchor="w")
+
+        # Faixa de anos + citações mínimas
+        grid_f = ttk.Frame(parent, style="Card.TFrame")
+        grid_f.pack(fill="x", pady=(2, 4))
+        ttk.Label(grid_f, text="Ano mín.", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(grid_f, text="Ano máx.", style="CardMuted.TLabel").grid(row=0, column=1, sticky="w", padx=(6, 0))
+        ttk.Label(grid_f, text="Cit. mín.", style="CardMuted.TLabel").grid(row=0, column=2, sticky="w", padx=(6, 0))
+        for col_i, var in enumerate((self.f_ano_min, self.f_ano_max, self.f_cit_min)):
+            e = ttk.Entry(grid_f, textvariable=var, width=8)
+            e.grid(row=1, column=col_i, sticky="ew", padx=(0 if col_i == 0 else 6, 0), pady=(1, 0))
+            e.bind("<KeyRelease>", self._agendar_filtro)
+            grid_f.columnconfigure(col_i, weight=1)
+
+        ttk.Label(parent, text="Ano exato", style="CardMuted.TLabel").pack(anchor="w")
         self.combo_ano = ttk.Combobox(parent, textvariable=self.f_ano, state="readonly")
-        self.combo_ano.pack(fill="x", pady=(2, 5))
+        self.combo_ano.pack(fill="x", pady=(1, 4))
         self.combo_ano.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
+
         ttk.Label(parent, text="Veículo", style="CardMuted.TLabel").pack(anchor="w")
         self.combo_venue = ttk.Combobox(parent, textvariable=self.f_venue, state="readonly")
-        self.combo_venue.pack(fill="x", pady=(2, 8))
+        self.combo_venue.pack(fill="x", pady=(1, 4))
         self.combo_venue.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
-        ttk.Button(parent, text="Limpar filtros", command=self._limpar_filtros).pack(fill="x")
 
-    def _atualizar_badge_filtros(self):
-        ativos = sum([
-            bool(self.f_titulo.get().strip()),
-            bool(self.f_autor.get().strip()),
-            bool(self.f_instituicao.get().strip()),
-            self.f_ano.get() not in ("", "Todos"),
-            self.f_venue.get() not in ("", "Todos"),
-        ])
-        self.filtros_badge.set(f"{ativos} ativo{'s' if ativos > 1 else ''}" if ativos else "")
+        ttk.Label(parent, text="Tipo de documento", style="CardMuted.TLabel").pack(anchor="w")
+        self.combo_tipo = ttk.Combobox(parent, textvariable=self.f_doc_type, state="readonly")
+        self.combo_tipo.pack(fill="x", pady=(1, 4))
+        self.combo_tipo.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
 
-    def _agendar_filtro(self, _event=None):
-        self._atualizar_badge_filtros()
-        if self._filtro_job is not None:
-            self.after_cancel(self._filtro_job)
-        self._filtro_job = self.after(350, self._refrescar)
+        ttk.Label(parent, text="Idioma", style="CardMuted.TLabel").pack(anchor="w")
+        self.combo_lang = ttk.Combobox(parent, textvariable=self.f_language, state="readonly")
+        self.combo_lang.pack(fill="x", pady=(1, 4))
+        self.combo_lang.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
+
+        ttk.Label(parent, text="Triagem", style="CardMuted.TLabel").pack(anchor="w")
+        self.combo_triage = ttk.Combobox(
+            parent, textvariable=self.f_triage, state="readonly",
+            values=("Todos", "Incluir", "Talvez", "Excluir", "Sem triagem"),
+        )
+        self.combo_triage.pack(fill="x", pady=(1, 6))
+        self.combo_triage.bind("<<ComboboxSelected>>", lambda e: self._refrescar())
+
+        ttk.Checkbutton(
+            parent, text="Incluir resumos na nuvem/termos",
+            variable=self.incluir_resumo, command=self._refrescar
+        ).pack(anchor="w", pady=(0, 6))
+
+        ttk.Button(parent, text="Limpar todos os filtros", command=self._limpar_filtros).pack(fill="x")
+
+    def _safe_int(self, val: str):
+        s = (val or "").strip()
+        if not s:
+            return None
+        try:
+            return int(s)
+        except ValueError:
+            return None
 
     def _criterios(self):
         ano_txt = self.f_ano.get()
         venue_txt = self.f_venue.get()
+        tipo_txt = self.f_doc_type.get()
+        lang_txt = self.f_language.get()
+        tri_map = {"Incluir": "incluir", "Talvez": "talvez", "Excluir": "excluir", "Sem triagem": "__sem__"}
+        tri_txt = tri_map.get(self.f_triage.get(), "")
         return {
             "titulo": self.f_titulo.get(),
             "autor": self.f_autor.get(),
             "instituicao": self.f_instituicao.get(),
+            "palavra_chave": self.f_palavra.get(),
             "ano": int(ano_txt) if ano_txt not in ("", "Todos") else None,
+            "ano_min": self._safe_int(self.f_ano_min.get()),
+            "ano_max": self._safe_int(self.f_ano_max.get()),
+            "citacoes_min": self._safe_int(self.f_cit_min.get()),
             "venue": "" if venue_txt in ("", "Todos") else venue_txt,
+            "doc_type": "" if tipo_txt in ("", "Todos") else tipo_txt,
+            "language": "" if lang_txt in ("", "Todos") else lang_txt,
+            "triage": tri_txt,
         }
+
+    def _filtros_ativos_lista(self) -> list[tuple[str, str]]:
+        """Retorna [(chave, rótulo_exibição)] para renderizar chips removíveis."""
+        items = []
+        if self.f_titulo.get().strip():
+            items.append(("titulo", f"Título: {self.f_titulo.get().strip()}"))
+        if self.f_autor.get().strip():
+            items.append(("autor", f"Autor: {self.f_autor.get().strip()}"))
+        if self.f_instituicao.get().strip():
+            items.append(("instituicao", f"Instituição: {self.f_instituicao.get().strip()}"))
+        if self.f_palavra.get().strip():
+            items.append(("palavra_chave", f"Termo: {self.f_palavra.get().strip()}"))
+        if self.f_ano.get() not in ("", "Todos"):
+            items.append(("ano", f"Ano: {self.f_ano.get()}"))
+        if self.f_ano_min.get().strip():
+            items.append(("ano_min", f"Ano ≥ {self.f_ano_min.get().strip()}"))
+        if self.f_ano_max.get().strip():
+            items.append(("ano_max", f"Ano ≤ {self.f_ano_max.get().strip()}"))
+        if self.f_cit_min.get().strip():
+            items.append(("cit_min", f"Cit. ≥ {self.f_cit_min.get().strip()}"))
+        if self.f_venue.get() not in ("", "Todos"):
+            items.append(("venue", f"Veículo: {self.f_venue.get()}"))
+        if self.f_doc_type.get() not in ("", "Todos"):
+            items.append(("doc_type", f"Tipo: {self.f_doc_type.get()}"))
+        if self.f_language.get() not in ("", "Todos"):
+            items.append(("language", f"Idioma: {self.f_language.get()}"))
+        if self.f_triage.get() not in ("", "Todos"):
+            items.append(("triage", f"Triagem: {self.f_triage.get()}"))
+        return items
+
+    def _remover_filtro(self, chave: str):
+        mapping = {
+            "titulo": (self.f_titulo, ""),
+            "autor": (self.f_autor, ""),
+            "instituicao": (self.f_instituicao, ""),
+            "palavra_chave": (self.f_palavra, ""),
+            "ano": (self.f_ano, "Todos"),
+            "ano_min": (self.f_ano_min, ""),
+            "ano_max": (self.f_ano_max, ""),
+            "cit_min": (self.f_cit_min, ""),
+            "venue": (self.f_venue, "Todos"),
+            "doc_type": (self.f_doc_type, "Todos"),
+            "language": (self.f_language, "Todos"),
+            "triage": (self.f_triage, "Todos"),
+        }
+        if chave in mapping:
+            var, val = mapping[chave]
+            var.set(val)
+            self._refrescar()
+
+    def _aplicar_cross_filter(self, filtros: dict):
+        """Chamado ao clicar em barras/heatmap/nós da rede."""
+        for k, v in filtros.items():
+            if k == "ano":
+                self.f_ano.set(str(v) if v else "Todos")
+            elif k == "autor":
+                self.f_autor.set(str(v))
+            elif k == "venue":
+                self.f_venue.set(str(v) if v else "Todos")
+            elif k == "palavra_chave":
+                self.f_palavra.set(str(v))
+            elif k == "instituicao":
+                self.f_instituicao.set(str(v))
+        self._refrescar()
+
+    def _selecionar_ref_por_grafico(self, ref):
+        """Abre a aba Referências focada no item clicado em um gráfico."""
+        self.notebook.select(self.tabela_tab)
+        self._mostrar_detalhe_ref(ref)
+        for iid, item in self._tree_ref_map.items():
+            if item is ref:
+                self.tree.selection_set(iid)
+                self.tree.see(iid)
+                break
+
+    def _atualizar_chips_filtros(self):
+        ativos = self._filtros_ativos_lista()
+        n = len(ativos)
+        self.filtros_badge.set(f"{n} ativo{'s' if n > 1 else ''}" if n else "")
+
+        for w in self.chips_bar.winfo_children():
+            w.destroy()
+        if not ativos:
+            return
+        tk.Label(self.chips_bar, text="Filtros ativos:", bg=cor("painel"),
+                 fg=cor("texto_suave"), font=(FONTE, 8, "bold")).pack(side="left", padx=(0, 6))
+        for chave, texto in ativos:
+            curto = texto if len(texto) <= 34 else texto[:33] + "…"
+            btn = tk.Button(
+                self.chips_bar, text=f"{curto}  ✕",
+                command=lambda k=chave: self._remover_filtro(k),
+                bg=cor("card"), fg=cor("primaria"),
+                activebackground=cor("grade"), activeforeground=cor("texto"),
+                highlightbackground=cor("primaria"), highlightthickness=1,
+                bd=0, relief="flat", padx=8, pady=2,
+                font=(FONTE, 8, "bold"), cursor="hand2"
+            )
+            btn.pack(side="left", padx=(0, 5), pady=2)
+        ttk.Button(self.chips_bar, text="Limpar", command=self._limpar_filtros).pack(
+            side="left", padx=(4, 0)
+        )
+
+    def _agendar_filtro(self, _event=None):
+        if self._filtro_job is not None:
+            self.after_cancel(self._filtro_job)
+        self._filtro_job = self.after(300, self._refrescar)
 
     def _limpar_filtros(self):
         self.f_titulo.set("")
         self.f_autor.set("")
         self.f_instituicao.set("")
+        self.f_palavra.set("")
         self.f_ano.set("Todos")
+        self.f_ano_min.set("")
+        self.f_ano_max.set("")
+        self.f_cit_min.set("")
         self.f_venue.set("Todos")
-        self._atualizar_badge_filtros()
+        self.f_doc_type.set("Todos")
+        self.f_language.set("Todos")
+        self.f_triage.set("Todos")
         self._refrescar()
 
+    def _atualizar_combos_filtros(self):
+        self.combo_ano["values"] = ["Todos"] + [str(a) for a in anos_disponiveis(self._refs)]
+        self.combo_venue["values"] = ["Todos"] + venues_disponiveis(self._refs)
+        self.combo_tipo["values"] = ["Todos"] + doc_types_disponiveis(self._refs)
+        self.combo_lang["values"] = ["Todos"] + idiomas_disponiveis(self._refs)
+
+    # ------------------------------------------------------------ atualização
     def _refrescar(self):
-        """Aplica os filtros e atualiza cartões, gráficos, rede e tabela."""
-        self._atualizar_badge_filtros()
+        self._atualizar_chips_filtros()
         if not self._refs:
             return
-        self._filtro_seq += 1
-        seq = self._filtro_seq
-        criterios = self._criterios()
+        filtradas = aplicar_filtros(self._refs, **self._criterios())
+        self._filtradas_atuais = filtradas
+        stats = compute_stats(filtradas)
+        self._atualizar_kpis(stats)
+        self._renderizar_graficos_interativos(filtradas, self.graficos_inner,
+                                              CHART_BUILDERS, self._chart_widgets)
+        self._adv_dirty = True
+        if self.notebook.select() == str(self.adv_tab):
+            self._renderizar_aba_avancada()
+        self._preencher_tabela()
+        self.network_view.set_refs(filtradas)
+        self.status.config(
+            text=f"Mostrando {len(filtradas)} de {len(self._refs)} referências{self._info_export}"
+        )
 
-        def work():
+    def _atualizar_kpis(self, stats: dict):
+        periodo = f'{stats["ano_inicial"]}–{stats["ano_final"]}' if stats["ano_inicial"] else "-"
+        citacoes = stats["citacoes_total"] if stats["citacoes_total"] is not None else "-"
+        media = stats["media_citacoes"] if stats["media_citacoes"] is not None else "-"
+        self._stats_labels["total"].config(text=str(stats["total"]))
+        self._stats_labels["autores"].config(text=str(stats["autores"]))
+        self._stats_labels["periodo"].config(text=periodo)
+        self._stats_labels["citacoes"].config(text=str(citacoes))
+        self._stats_labels["media"].config(text=str(media))
+
+        self._sec_labels["h_index"].config(
+            text=f"Índice h: {stats['h_index'] if stats['h_index'] is not None else '-'}")
+        self._sec_labels["i10"].config(
+            text=f"i10: {stats['i10_index'] if stats['i10_index'] is not None else '-'}")
+        self._sec_labels["med_aut"].config(text=f"Méd. autores: {stats['media_autores']}")
+        self._sec_labels["coaut"].config(text=f"Coautoria: {stats['pct_coautoria']}%")
+        cagr_txt = f"{stats['cagr']:+.1f}%/ano" if stats["cagr"] is not None else "-"
+        self._sec_labels["cagr"].config(text=f"Crescimento: {cagr_txt}")
+
+    def _renderizar_graficos_interativos(self, refs: list, container, builders, widget_list: list):
+        for w in widget_list:
             try:
-                filtradas = aplicar_filtros(self._refs, **criterios)
-                stats = compute_stats(filtradas)
-                images = self._renderizar_graficos(filtradas) if filtradas else []
-                self.after(0, self._on_refresco, filtradas, stats, images, seq)
-            except Exception as exc:
-                self.after(0, self._on_error, exc)
+                w.destroy()
+            except tk.TclError:
+                pass
+        widget_list.clear()
+        for child in container.winfo_children():
+            child.destroy()
 
-        threading.Thread(target=work, daemon=True).start()
+        if not refs:
+            tk.Label(container,
+                     text="Nenhuma referência corresponde aos filtros ativos.",
+                     bg=cor("painel"), fg=cor("texto_suave"),
+                     font=(FONTE, 11)).pack(pady=48)
+            return
+
+        inc_resumo = bool(self.incluir_resumo.get())
+        for title, slug, builder in builders:
+            allow_top = slug in {
+                "publicacoes_por_ano", "autores_mais_publicados", "termos_frequentes",
+                "periodicos_e_eventos", "mais_citadas", "rede_de_coautoria",
+                "evolucao_tematica", "heatmap_autor_ano", "coocorrencia_palavras",
+            }
+            allow_log = slug in {"mais_citadas", "citacoes_vs_ano"}
+            default_n = 6 if slug == "evolucao_tematica" else (15 if slug in ("termos_frequentes", "rede_de_coautoria", "coocorrencia_palavras") else 10)
+            card = InteractiveChartCard(
+                container,
+                title=title,
+                slug=slug,
+                builder=builder,
+                refs=refs,
+                on_cross_filter=self._aplicar_cross_filter,
+                on_select_ref=self._selecionar_ref_por_grafico,
+                allow_top_n=allow_top,
+                allow_log=allow_log,
+                default_top_n=default_n,
+                incluir_resumo=inc_resumo,
+                font_title=FONTE_TITULO,
+                font_ui=FONTE,
+                on_status=lambda msg: self.status.config(text=msg),
+            )
+            if card.has_data():
+                card.pack(fill="x", padx=6, pady=(0, 12))
+                widget_list.append(card)
+            else:
+                card.destroy()
+
+        if not widget_list:
+            tk.Label(container,
+                     text="Dados insuficientes para os gráficos desta aba com o recorte atual.",
+                     bg=cor("painel"), fg=cor("texto_suave"),
+                     font=(FONTE, 10)).pack(pady=44)
+
+    def _renderizar_aba_avancada(self):
+        if not self._adv_dirty:
+            return
+        self._adv_dirty = False
+        self._renderizar_graficos_interativos(
+            self._filtradas_atuais, self.adv_inner, ADVANCED_CHART_BUILDERS, self._adv_widgets
+        )
+
+    def _on_tab_changed(self, _event=None):
+        if self._refs and self.notebook.select() == str(self.adv_tab):
+            self._renderizar_aba_avancada()
 
     # ---------------------------------------------------------------- arquivos
     def _choose_input(self):
-        path = filedialog.askopenfilename(
-            title="Selecione a biblioteca exportada",
+        paths = filedialog.askopenfilenames(
+            title="Selecione uma ou mais bibliotecas exportadas",
             filetypes=[("Bibliotecas e exportações", "*.bib *.ris *.csv *.txt *.xlsx *.xls"),
                        ("BibTeX / Zotero / Mendeley", "*.bib"),
                        ("RIS", "*.ris"), ("CSV / Zotero / Mendeley", "*.csv"),
                        ("Texto", "*.txt"), ("Excel", "*.xlsx *.xls"),
                        ("Todos os arquivos", "*.*")]
         )
-        if path:
-            self.input_path.set(path)
-            base = os.path.splitext(path)[0]
+        if paths:
+            self._source_files = list(paths)
+            self.input_path.set("; ".join(paths))
+            base = os.path.splitext(paths[0])[0]
             self.output_path.set(base + "_relatorio.html")
             self.png_dir.set(base + "_graficos")
 
+    def _adicionar_arquivos(self):
+        paths = filedialog.askopenfilenames(
+            title="Adicionar e mesclar arquivos à biblioteca atual",
+            filetypes=[("Bibliotecas e exportações", "*.bib *.ris *.csv *.txt *.xlsx *.xls"),
+                       ("Todos os arquivos", "*.*")]
+        )
+        if not paths:
+            return
+        try:
+            novas = load_multiple_references(list(paths))
+        except Exception as exc:
+            messagebox.showerror("Erro ao importar", str(exc), parent=self)
+            return
+        self._source_files.extend(paths)
+        self._refs.extend(novas)
+        self.input_path.set("; ".join(dict.fromkeys(self._source_files)))
+        if not self.output_path.get().strip():
+            base = os.path.splitext(paths[0])[0]
+            self.output_path.set(base + "_relatorio.html")
+        self._atualizar_combos_filtros()
+        self._info_export = f" · +{len(novas)} mescladas"
+        self._refrescar()
+        dups = find_duplicates(self._refs)
+        if dups:
+            if messagebox.askyesno(
+                "Duplicatas encontradas",
+                f"Foram detectados {len(dups)} grupo(s) de possíveis duplicatas.\n"
+                "Deseja abrir a revisão de duplicatas agora?",
+                parent=self,
+            ):
+                self._abrir_dedup_dialog()
+
     def _choose_output(self):
         path = filedialog.asksaveasfilename(
-            title="Salvar relatório HTML",
-            defaultextension=".html",
+            title="Salvar relatório HTML", defaultextension=".html",
             filetypes=[("Página HTML", "*.html")],
         )
         if path:
@@ -743,15 +1065,201 @@ class ScholarVizApp(tk.Tk):
         if path:
             self.png_dir.set(path)
 
-    # ------------------------------------------------------- citações formatadas
+    def _abrir_relatorio_html(self):
+        path = self._last_report_path or self.output_path.get().strip()
+        if not path or not os.path.exists(path):
+            if not self._refs:
+                messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
+                return
+            path = os.path.join(self._temp_dir, "relatorio_interativo.html")
+            generate_report(self._filtradas_atuais or self._refs, path,
+                            source_name=os.path.basename(self._source_files[0]) if self._source_files else "Biblioteca")
+            self._last_report_path = path
+        webbrowser.open("file://" + os.path.abspath(path))
+
+    # ------------------------------------------------------------ projetos .sviz
+    def _salvar_projeto(self):
+        if not self._refs:
+            messagebox.showwarning("Atenção", "Não há referências carregadas para salvar.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            title="Salvar projeto Scholar Viz",
+            defaultextension=".sviz",
+            filetypes=[("Projeto Scholar Viz", "*.sviz"), ("JSON", "*.json")],
+        )
+        if not path:
+            return
+        filtros = {
+            "titulo": self.f_titulo.get(), "autor": self.f_autor.get(),
+            "instituicao": self.f_instituicao.get(), "palavra_chave": self.f_palavra.get(),
+            "ano": self.f_ano.get(), "ano_min": self.f_ano_min.get(),
+            "ano_max": self.f_ano_max.get(), "cit_min": self.f_cit_min.get(),
+            "venue": self.f_venue.get(), "doc_type": self.f_doc_type.get(),
+            "language": self.f_language.get(), "triage": self.f_triage.get(),
+        }
+        settings = {"escuro": self.escuro, "incluir_resumo": self.incluir_resumo.get()}
+        save_project(path, self._refs, filters=filtros, settings=settings,
+                     source_files=self._source_files)
+        self.status.config(text=f"Projeto salvo: {os.path.basename(path)}")
+
+    def _abrir_projeto(self):
+        path = filedialog.askopenfilename(
+            title="Abrir projeto Scholar Viz",
+            filetypes=[("Projeto Scholar Viz", "*.sviz"), ("JSON", "*.json")],
+        )
+        if not path:
+            return
+        try:
+            proj = load_project(path)
+        except Exception as exc:
+            messagebox.showerror("Erro ao abrir projeto", str(exc), parent=self)
+            return
+        self._refs = proj["references"]
+        self._source_files = proj["source_files"]
+        self.input_path.set("; ".join(self._source_files) if self._source_files else path)
+        f = proj["filters"]
+        self.f_titulo.set(f.get("titulo", ""))
+        self.f_autor.set(f.get("autor", ""))
+        self.f_instituicao.set(f.get("instituicao", ""))
+        self.f_palavra.set(f.get("palavra_chave", ""))
+        self.f_ano.set(f.get("ano", "Todos"))
+        self.f_ano_min.set(f.get("ano_min", ""))
+        self.f_ano_max.set(f.get("ano_max", ""))
+        self.f_cit_min.set(f.get("cit_min", ""))
+        self.f_venue.set(f.get("venue", "Todos"))
+        self.f_doc_type.set(f.get("doc_type", "Todos"))
+        self.f_language.set(f.get("language", "Todos"))
+        self.f_triage.set(f.get("triage", "Todos"))
+        self.incluir_resumo.set(bool(proj["settings"].get("incluir_resumo", False)))
+        want_dark = bool(proj["settings"].get("escuro", self.escuro))
+        if want_dark != self.escuro:
+            self.escuro = want_dark
+            set_dark_mode(want_dark)
+        self._atualizar_combos_filtros()
+        self._info_export = f" · projeto {os.path.basename(path)}"
+        self._aplicar_tema()
+
+    # ------------------------------------------------------------ deduplicação
+    def _abrir_dedup_dialog(self):
+        if not self._refs:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
+            return
+        grupos = find_duplicates(self._refs)
+        if not grupos:
+            messagebox.showinfo("Deduplicação", "Nenhuma duplicata encontrada!", parent=self)
+            return
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Duplicatas detectadas ({len(grupos)} grupos)")
+        dlg.geometry("760x480")
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+
+        ttk.Label(
+            dlg,
+            text=f"Foram encontrados {len(grupos)} grupo(s) de possíveis duplicatas. "
+                 "Ao mesclar, os metadados mais completos e a maior contagem de citações são mantidos.",
+            wraplength=720
+        ).pack(anchor="w", padx=14, pady=(12, 8))
+
+        frame = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"), highlightthickness=1)
+        frame.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        txt = tk.Text(frame, wrap="word", font=(FONTE, 9), bg=cor("card"), fg=cor("texto"),
+                      bd=0, padx=12, pady=10)
+        sb = ttk.Scrollbar(frame, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        for gi, g in enumerate(grupos, start=1):
+            txt.insert("end", f"Grupo {gi} · {g['reason']}\n")
+            for idx in g["indices"]:
+                r = self._refs[idx]
+                txt.insert("end", f"  - [{r.year or 's.d.'}] {r.title} ({r.source_file or 'arquivo'})\n")
+            txt.insert("end", "\n")
+        txt.config(state="disabled")
+
+        def _mesclar():
+            cleaned, removed = deduplicate_references(self._refs)
+            self._refs = cleaned
+            self._atualizar_combos_filtros()
+            self._info_export = f" · {removed} duplicata(s) mesclada(s)"
+            dlg.destroy()
+            self._refrescar()
+            messagebox.showinfo("Concluído", f"{removed} registro(s) duplicado(s) mesclado(s).", parent=self)
+
+        bar = ttk.Frame(dlg)
+        bar.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(bar, text="Mesclar todas automaticamente", style="Primary.TButton",
+                   command=_mesclar).pack(side="right")
+
+    # ------------------------------------------------------- enriquecimento online
+    def _enriquecer_online(self):
+        if not self._refs:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca primeiro.", parent=self)
+            return
+        alvo = self._filtradas_atuais or self._refs
+        ok = messagebox.askyesno(
+            "Enriquecimento online (opcional)",
+            f"O Scholar Viz fará consultas públicas a OpenAlex e CrossRef para até "
+            f"{len(alvo)} referência(s) do recorte atual para preencher citações, DOI, "
+            "resumos, URLs e palavras-chave ausentes.\n\nDeseja continuar?",
+            parent=self,
+        )
+        if not ok:
+            return
+        self.status.config(text=f"Enriquecendo {len(alvo)} referência(s) via OpenAlex/CrossRef…")
+
+        def worker():
+            try:
+                res = enrich_references(alvo)
+                self.after(0, self._on_enriched, res)
+            except Exception as exc:
+                self.after(0, self._on_error, exc)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_enriched(self, res: dict):
+        self._atualizar_combos_filtros()
+        self._info_export = f" · {res['atualizadas']} enriquecida(s)"
+        self._refrescar()
+        messagebox.showinfo(
+            "Enriquecimento concluído",
+            f"Referências consultadas: {res['total']}\n"
+            f"Referências atualizadas: {res['atualizadas']}\n"
+            f"Campos preenchidos: {res['campos']}",
+            parent=self,
+        )
+
+    # --------------------------------------------------------- exportações
+    def _exportar_dataset(self):
+        alvo = self._filtradas_atuais or self._refs
+        if not alvo:
+            messagebox.showwarning("Atenção", "Carregue uma biblioteca antes de exportar.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(
+            title="Exportar recorte limpo",
+            defaultextension=".bib",
+            initialfile="scholar_viz_recorte.bib",
+            filetypes=[("BibTeX", "*.bib"), ("RIS", "*.ris"),
+                       ("CSV", "*.csv"), ("Excel", "*.xlsx")],
+        )
+        if not path:
+            return
+        try:
+            n = export_references(alvo, path)
+            self.status.config(text=f"{n} referência(s) exportada(s) para {os.path.basename(path)}")
+            messagebox.showinfo("Exportado", f"{n} referência(s) exportada(s) em:\n{path}", parent=self)
+        except Exception as exc:
+            messagebox.showerror("Erro ao exportar", str(exc), parent=self)
+
     def _exportar_citacoes(self):
-        """Diálogo para exportar as referências em ABNT, APA, Chicago ou IEEE."""
         if not self._refs:
             messagebox.showwarning("Atenção", "Carregue uma biblioteca antes de exportar.")
             return
         dialogo = tk.Toplevel(self)
         dialogo.title("Exportar referências formatadas")
-        dialogo.geometry("700x540")
+        dialogo.geometry("720x540")
         dialogo.configure(bg=cor("painel"))
         dialogo.transient(self)
 
@@ -773,11 +1281,14 @@ class ScholarVizApp(tk.Tk):
         texto.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
 
-        def salvar():
-            self._salvar_citacoes(dialogo, var_formato, texto)
+        def copiar():
+            self.clipboard_clear()
+            self.clipboard_append(texto.get("1.0", "end").strip())
+            self.status.config(text=f"Referências ({var_formato.get()}) copiadas!")
 
         ttk.Button(topo, text="Salvar como…", style="Primary.TButton",
-                   command=salvar).pack(side="right")
+                   command=lambda: self._salvar_citacoes(dialogo, var_formato, texto)).pack(side="right")
+        ttk.Button(topo, text="Copiar tudo", command=copiar).pack(side="right", padx=(0, 6))
 
         def atualizar_preview(*_):
             chave = [k for k, v in NOMES_FORMATOS.items() if v == var_formato.get()][0]
@@ -790,7 +1301,6 @@ class ScholarVizApp(tk.Tk):
 
         combo.bind("<<ComboboxSelected>>", atualizar_preview)
         atualizar_preview()
-        combo.focus_set()
 
     def _salvar_citacoes(self, dialogo, var_formato, widget_texto):
         nome = var_formato.get().lower()
@@ -802,132 +1312,55 @@ class ScholarVizApp(tk.Tk):
             return
         with open(path, "w", encoding="utf-8") as f:
             f.write(widget_texto.get("1.0", "end"))
-        messagebox.showinfo(
-            "Exportado",
-            f"Referências formatadas ({var_formato.get()}) salvas em:\n{path}",
-            parent=dialogo)
+        messagebox.showinfo("Exportado",
+                            f"Referências ({var_formato.get()}) salvas em:\n{path}",
+                            parent=dialogo)
 
     # -------------------------------------------------------------- geração
     def _generate(self):
-        source = self.input_path.get().strip()
-        if not source:
-            messagebox.showwarning("Atenção", "Selecione um arquivo de entrada.")
+        raw = self.input_path.get().strip()
+        if not raw:
+            messagebox.showwarning("Atenção", "Selecione pelo menos um arquivo de entrada.")
             return
-        output = self.output_path.get().strip() or os.path.splitext(source)[0] + "_relatorio.html"
+        paths = [p.strip() for p in raw.split(";") if p.strip()]
+        if not paths:
+            return
+        output = self.output_path.get().strip() or os.path.splitext(paths[0])[0] + "_relatorio.html"
         png_folder = self.png_dir.get().strip() if self.export_png.get() else ""
         if self.export_png.get() and not png_folder:
-            png_folder = os.path.splitext(source)[0] + "_graficos"
-        self.status.config(text="Gerando visualizações…")
+            png_folder = os.path.splitext(paths[0])[0] + "_graficos"
+        self.status.config(text="Carregando dados e gerando relatório…")
         self.update_idletasks()
 
         def work():
             try:
-                refs = load_references(source)
-                generate_report(refs, output, source_name=os.path.basename(source))
-                pngs = export_charts_png(refs, png_folder) if png_folder else []
-                self.after(0, self._on_carregado, refs, output, len(pngs))
+                refs = load_multiple_references(paths) if len(paths) > 1 else load_references(paths[0])
+                generate_report(refs, output, source_name=", ".join(os.path.basename(p) for p in paths))
+                pngs = export_charts_png(refs, png_folder, include_advanced=True) if png_folder else []
+                self.after(0, self._on_carregado, paths, refs, output, len(pngs))
             except Exception as exc:
                 self.after(0, self._on_error, exc)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_carregado(self, refs, output, png_count):
+    def _on_carregado(self, paths, refs, output, png_count):
+        self._source_files = list(paths)
         self._refs = refs
-        self._info_export = (f" · HTML salvo"
-                             + (f" · {png_count} PNGs" if png_count else ""))
-        self.combo_ano["values"] = ["Todos"] + [str(a) for a in anos_disponiveis(refs)]
+        self._last_report_path = output
+        self._info_export = " · HTML interativo salvo" + (f" · {png_count} PNGs" if png_count else "")
+        self._atualizar_combos_filtros()
         self.combo_ano.set("Todos")
-        self.combo_venue["values"] = ["Todos"] + venues_disponiveis(refs)
         self.combo_venue.set("Todos")
+        self.combo_tipo.set("Todos")
+        self.combo_lang.set("Todos")
+        self.combo_triage.set("Todos")
         self._refrescar()
 
-    def _renderizar_graficos(self, refs):
-        """Salva cópias nítidas em PNG (dpi 115) para exibição na janela."""
-        images = []
-        for title, slug, builder in CHART_BUILDERS:
-            fig = builder(refs)
-            if fig is None:
-                continue
-            path = os.path.join(self._temp_dir, slug + ".png")
-            fig.savefig(path, format="png", dpi=115, bbox_inches="tight",
-                        facecolor=fig.get_facecolor())
-            plt.close(fig)
-            images.append((title, slug, path))
-        return images
-
-    def _baixar_grafico(self, slug):
-        """Salva o gráfico em alta resolução (dpi 150) no arquivo escolhido."""
-        refs = self._filtradas_atuais or self._refs
-        builder = next((b for _t, s, b in CHART_BUILDERS if s == slug), None)
-        if builder is None or not refs:
-            return
-        fig = builder(refs)
-        if fig is None:
-            return
-        path = filedialog.asksaveasfilename(
-            title="Baixar gráfico", defaultextension=".png",
-            initialfile=f"{slug}.png", filetypes=[("Imagem PNG", "*.png")])
-        if not path:
-            plt.close(fig)
-            return
-        fig.savefig(path, format="png", dpi=150, bbox_inches="tight",
-                    facecolor=fig.get_facecolor())
-        plt.close(fig)
-        self.status.config(text=f"Gráfico salvo em: {path}")
-
-    def _on_refresco(self, filtradas, stats, images, seq):
-        if seq != self._filtro_seq:
-            return
-        try:
-            self._filtradas_atuais = filtradas
-            periodo = (f'{stats["ano_inicial"]}-{stats["ano_final"]}'
-                       if stats["ano_inicial"] else "-")
-            citacoes = stats["citacoes_total"] if stats["citacoes_total"] is not None else "-"
-            media = stats["media_citacoes"] if stats["media_citacoes"] is not None else "-"
-            self._stats_labels["total"].config(text=str(stats["total"]))
-            self._stats_labels["autores"].config(text=str(stats["autores"]))
-            self._stats_labels["periodo"].config(text=periodo)
-            self._stats_labels["citacoes"].config(text=str(citacoes))
-            self._stats_labels["media"].config(text=str(media))
-
-            for widget in self.graficos_inner.winfo_children():
-                widget.destroy()
-            self._chart_images = []
-            self._chart_cards = []
-            if not filtradas:
-                tk.Label(self.graficos_inner,
-                         text="Nenhuma referência corresponde aos filtros ativos.",
-                         bg=cor("painel"), fg=cor("texto_suave"),
-                         font=(FONTE, 11)).pack(pady=48)
-            for title, slug, path in images:
-                card = tk.Frame(self.graficos_inner, bg=cor("card"),
-                                highlightbackground=cor("grade"), highlightthickness=1)
-                card.pack(fill="x", padx=6, pady=(0, 12))
-                cab = tk.Frame(card, bg=cor("card"))
-                cab.pack(fill="x", padx=16, pady=(12, 4))
-                lbl = tk.Label(cab, text=title, bg=cor("card"), fg=cor("texto"),
-                               font=(FONTE_TITULO, 11, "bold"))
-                lbl.pack(side="left")
-                ttk.Button(cab, text="Baixar gráfico",
-                           command=lambda s=slug: self._baixar_grafico(s)).pack(side="right")
-                img = tk.PhotoImage(file=path)
-                self._chart_images.append(img)
-                tk.Label(card, image=img, bg=cor("card")).pack(padx=12, pady=(2, 12))
-                self._chart_cards.append((card, cab, lbl))
-
-            self._preencher_tabela()
-            self.network_view.set_refs(filtradas)
-
-            self.status.config(
-                text=f"Mostrando {len(filtradas)} de {len(self._refs)} referências"
-                     f"{self._info_export}")
-        except tk.TclError:
-            pass
-
-    # ---------------------------------------------------------------- abas
+    # ------------------------------------------------------------ área principal
     def _construir_area_principal(self, parent):
+        # Linha 1: 5 KPIs principais
         cards = ttk.Frame(parent)
-        cards.pack(fill="x", pady=(0, 12))
+        cards.pack(fill="x", pady=(0, 6))
         defs = [
             ("total", "Referências", "primaria"),
             ("autores", "Autores", "destaque"),
@@ -936,101 +1369,252 @@ class ScholarVizApp(tk.Tk):
             ("media", "Média cit.", "teal"),
         ]
         for idx, (chave, rotulo, accent_key) in enumerate(defs):
-            pad_r = 0 if idx == len(defs) - 1 else 10
+            pad_r = 0 if idx == len(defs) - 1 else 8
             box = tk.Frame(cards, bg=cor("card"), highlightbackground=cor("grade"),
                            highlightthickness=1, bd=0)
             box.pack(side="left", fill="x", expand=True, padx=(0, pad_r))
-            strip = tk.Frame(box, bg=cor(accent_key), height=3)
-            strip.pack(side="top", fill="x")
+            tk.Frame(box, bg=cor(accent_key), height=3).pack(side="top", fill="x")
             num = tk.Label(box, text="-", bg=cor("card"), fg=cor(accent_key),
-                           font=(FONTE_TITULO, 18, "bold"))
-            num.pack(anchor="w", padx=14, pady=(10, 0))
+                           font=(FONTE_TITULO, 17, "bold"))
+            num.pack(anchor="w", padx=12, pady=(8, 0))
             rot = tk.Label(box, text=rotulo.upper(), bg=cor("card"),
-                           fg=cor("texto_suave"), font=(FONTE, 8, "bold"))
-            rot.pack(anchor="w", padx=14, pady=(1, 11))
+                           fg=cor("texto_suave"), font=(FONTE, 7, "bold"))
+            rot.pack(anchor="w", padx=12, pady=(1, 8))
             self._stats_labels[chave] = num
             self._kpi_cards.append((box, accent_key, num, rot))
 
+        # Linha 2: faixa compacta de métricas bibliométricas (Índice h, i10, etc.)
+        self.sec_strip = tk.Frame(parent, bg=cor("card"), highlightbackground=cor("grade"),
+                                  highlightthickness=1)
+        self.sec_strip.pack(fill="x", pady=(0, 6))
+        for k, txt in [
+            ("h_index", "Índice h: -"),
+            ("i10", "i10: -"),
+            ("med_aut", "Méd. autores: -"),
+            ("coaut", "Coautoria: -"),
+            ("cagr", "Crescimento: -"),
+        ]:
+            lbl = tk.Label(self.sec_strip, text=txt, bg=cor("card"), fg=cor("texto"),
+                           font=(FONTE, 8, "bold"), padx=12, pady=5)
+            lbl.pack(side="left")
+            self._sec_labels[k] = lbl
+
+        # Linha 3: chips de filtros ativos (cross-filtering)
+        self.chips_bar = tk.Frame(parent, bg=cor("painel"))
+        self.chips_bar.pack(fill="x", pady=(0, 4))
+
+        # Abas
         self.notebook = ttk.Notebook(parent)
         self.notebook.pack(fill="both", expand=True)
         self._construir_aba_graficos(self.notebook)
+        self._construir_aba_avancada(self.notebook)
         self._construir_aba_rede(self.notebook)
         self._construir_aba_tabela(self.notebook)
         self.notebook.add(self.graficos_tab, text="  Gráficos  ")
+        self.notebook.add(self.adv_tab, text="  Análise Avançada  ")
         self.notebook.add(self.rede_tab, text="  Rede interativa  ")
         self.notebook.add(self.tabela_tab, text="  Referências  ")
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+    def _criar_aba_rolavel(self, notebook):
+        tab = ttk.Frame(notebook)
+        canvas = tk.Canvas(tab, bg=cor("painel"), highlightthickness=0)
+        vsb = ttk.Scrollbar(tab, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        tab.rowconfigure(0, weight=1)
+        tab.columnconfigure(0, weight=1)
+
+        inner = tk.Frame(canvas, bg=cor("painel"))
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=max(e.width, 620)))
+        canvas.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        canvas.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
+        canvas.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
+        return tab, canvas, inner
 
     def _construir_aba_graficos(self, notebook):
-        self.graficos_tab = ttk.Frame(notebook)
-        self.canvas_graficos = tk.Canvas(self.graficos_tab, bg=cor("painel"),
-                                         highlightthickness=0)
-        vsb = ttk.Scrollbar(self.graficos_tab, orient="vertical",
-                            command=self.canvas_graficos.yview)
-        hsb = ttk.Scrollbar(self.graficos_tab, orient="horizontal",
-                            command=self.canvas_graficos.xview)
-        self.canvas_graficos.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.canvas_graficos.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        hsb.grid(row=1, column=0, sticky="ew")
-        self.graficos_tab.rowconfigure(0, weight=1)
-        self.graficos_tab.columnconfigure(0, weight=1)
+        self.graficos_tab, self.canvas_graficos, self.graficos_inner = self._criar_aba_rolavel(notebook)
 
-        self.graficos_inner = tk.Frame(self.canvas_graficos, bg=cor("painel"))
-        self._graficos_win = self.canvas_graficos.create_window(
-            (0, 0), window=self.graficos_inner, anchor="nw"
-        )
-        self.graficos_inner.bind(
-            "<Configure>",
-            lambda e: self.canvas_graficos.configure(
-                scrollregion=self.canvas_graficos.bbox("all")))
-        self.canvas_graficos.bind("<Configure>", self._ajustar_largura_graficos)
-        self.canvas_graficos.bind("<MouseWheel>", self._rolar)
-        self.canvas_graficos.bind("<Button-4>",
-                                  lambda e: self.canvas_graficos.yview_scroll(-1, "units"))
-        self.canvas_graficos.bind("<Button-5>",
-                                  lambda e: self.canvas_graficos.yview_scroll(1, "units"))
-
-    def _ajustar_largura_graficos(self, event):
-        req = self.graficos_inner.winfo_reqwidth()
-        target = max(event.width, req)
-        self.canvas_graficos.itemconfig(self._graficos_win, width=target)
-
-    def _rolar(self, event):
-        self.canvas_graficos.yview_scroll(-1 if event.delta > 0 else 1, "units")
+    def _construir_aba_avancada(self, notebook):
+        self.adv_tab, self.canvas_adv, self.adv_inner = self._criar_aba_rolavel(notebook)
 
     def _construir_aba_rede(self, notebook):
         self.rede_tab = ttk.Frame(notebook)
-        self.network_view = NetworkCanvas(self.rede_tab)
+        self.network_view = NetworkCanvas(self.rede_tab, on_cross_filter=self._aplicar_cross_filter)
         self.network_view.pack(fill="both", expand=True)
 
+    # ----------------------------------------------------- tabela + detalhes
     def _construir_aba_tabela(self, notebook):
         self.tabela_tab = ttk.Frame(notebook)
-        colunas = ("titulo", "autores", "ano", "local", "citacoes")
-        self.tree = ttk.Treeview(self.tabela_tab, columns=colunas, show="headings")
+        paned = ttk.Panedwindow(self.tabela_tab, orient="vertical")
+        paned.pack(fill="both", expand=True)
+
+        top_frame = ttk.Frame(paned)
+        colunas = ("titulo", "autores", "ano", "local", "citacoes", "triagem")
+        self.tree = ttk.Treeview(top_frame, columns=colunas, show="headings")
         for col in colunas:
             self.tree.heading(col, text=self._col_titles[col],
                               command=lambda c=col: self._ordenar_tabela(c))
-        self.tree.column("titulo", width=360, minwidth=180)
-        self.tree.column("autores", width=230, minwidth=130)
-        self.tree.column("ano", width=68, minwidth=56, anchor="center")
-        self.tree.column("local", width=200, minwidth=120)
-        self.tree.column("citacoes", width=88, minwidth=72, anchor="center")
-        vsb = ttk.Scrollbar(self.tabela_tab, orient="vertical", command=self.tree.yview)
-        hsb = ttk.Scrollbar(self.tabela_tab, orient="horizontal", command=self.tree.xview)
+        self.tree.column("titulo", width=330, minwidth=160)
+        self.tree.column("autores", width=200, minwidth=110)
+        self.tree.column("ano", width=60, minwidth=50, anchor="center")
+        self.tree.column("local", width=180, minwidth=110)
+        self.tree.column("citacoes", width=78, minwidth=62, anchor="center")
+        self.tree.column("triagem", width=92, minwidth=74, anchor="center")
+        vsb = ttk.Scrollbar(top_frame, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(top_frame, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
         self.tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
-        self.tabela_tab.rowconfigure(0, weight=1)
-        self.tabela_tab.columnconfigure(0, weight=1)
-        self.tree.tag_configure("par", background=cor("painel"))
+        top_frame.rowconfigure(0, weight=1)
+        top_frame.columnconfigure(0, weight=1)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self._configurar_tags_tabela()
         self._atualizar_setas_tabela()
+        paned.add(top_frame, weight=3)
+
+        # Painel de detalhes da referência selecionada
+        self.detail_frame = tk.Frame(paned, bg=cor("card"), highlightbackground=cor("grade"),
+                                     highlightthickness=1)
+        head = tk.Frame(self.detail_frame, bg=cor("card"))
+        head.pack(fill="x", padx=12, pady=(8, 2))
+        self.detail_title = tk.Label(
+            head, text="Selecione uma referência para ver detalhes, resumo, triagem e citação.",
+            bg=cor("card"), fg=cor("texto"), font=(FONTE_TITULO, 10, "bold"),
+            anchor="w", justify="left"
+        )
+        self.detail_title.pack(side="left", fill="x", expand=True)
+
+        copy_bar = tk.Frame(head, bg=cor("card"))
+        copy_bar.pack(side="right")
+        for fmt_key, fmt_name in NOMES_FORMATOS.items():
+            ttk.Button(copy_bar, text=f"Copiar {fmt_name}",
+                       command=lambda k=fmt_key: self._copiar_citacao_unica(k)).pack(side="left", padx=2)
+        self.btn_abrir_doi = ttk.Button(copy_bar, text="Abrir DOI/URL",
+                                        command=self._abrir_link_ref, state="disabled")
+        self.btn_abrir_doi.pack(side="left", padx=(6, 0))
+
+        self.detail_meta = tk.Label(self.detail_frame, text="", bg=cor("card"),
+                                    fg=cor("texto_suave"), font=(FONTE, 8), anchor="w")
+        self.detail_meta.pack(fill="x", padx=12, pady=(0, 4))
+
+        body = ttk.Frame(self.detail_frame, style="Card.TFrame")
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        body.columnconfigure(0, weight=3)
+        body.columnconfigure(1, weight=2)
+        body.rowconfigure(1, weight=1)
+
+        ttk.Label(body, text="Resumo / Abstract", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(body, text="Triagem e Notas", style="CardMuted.TLabel").grid(row=0, column=1, sticky="w", padx=(10, 0))
+
+        self.detail_abstract = tk.Text(
+            body, height=5, wrap="word", font=(FONTE, 9),
+            bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
+            bd=0, padx=8, pady=6, state="disabled"
+        )
+        self.detail_abstract.grid(row=1, column=0, sticky="nsew", pady=(2, 0))
+
+        right_d = ttk.Frame(body, style="Card.TFrame")
+        right_d.grid(row=1, column=1, sticky="nsew", padx=(10, 0), pady=(2, 0))
+        tri_row = ttk.Frame(right_d, style="Card.TFrame")
+        tri_row.pack(fill="x", pady=(0, 4))
+        for val, lbl in (("incluir", "Incluir"), ("talvez", "Talvez"),
+                         ("excluir", "Excluir"), ("", "Limpar")):
+            ttk.Button(tri_row, text=lbl,
+                       command=lambda v=val: self._definir_triagem(v)).pack(side="left", padx=(0, 3))
+        self.detail_notes = tk.Text(
+            right_d, height=3, wrap="word", font=(FONTE, 9),
+            bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
+            bd=0, padx=8, pady=5
+        )
+        self.detail_notes.pack(fill="both", expand=True)
+        self.detail_notes.bind("<FocusOut>", lambda _e: self._salvar_nota_ref())
+        paned.add(self.detail_frame, weight=2)
+
+    def _configurar_tags_tabela(self):
+        self.tree.tag_configure("par", background=cor("painel"))
+        if self.escuro:
+            self.tree.tag_configure("tri_incluir", background="#064E3B", foreground="#ECFDF5")
+            self.tree.tag_configure("tri_talvez", background="#78350F", foreground="#FFFBEB")
+            self.tree.tag_configure("tri_excluir", background="#7F1D1D", foreground="#FEF2F2")
+        else:
+            self.tree.tag_configure("tri_incluir", background="#DCFCE7", foreground="#14532D")
+            self.tree.tag_configure("tri_talvez", background="#FEF3C7", foreground="#78350F")
+            self.tree.tag_configure("tri_excluir", background="#FEE2E2", foreground="#7F1D1D")
+
+    def _on_tree_select(self, _event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        ref = self._tree_ref_map.get(sel[0])
+        if ref is not None:
+            self._mostrar_detalhe_ref(ref)
+
+    def _mostrar_detalhe_ref(self, ref):
+        self._selected_ref = ref
+        self.detail_title.config(text=ref.title or "(Sem título)")
+        parts = []
+        if ref.authors:
+            parts.append("Autores: " + ", ".join(ref.authors))
+        if ref.year:
+            parts.append(str(ref.year))
+        if ref.venue:
+            parts.append(ref.venue)
+        if ref.doc_type:
+            parts.append(f"[{ref.doc_type}]")
+        if ref.language:
+            parts.append(ref.language)
+        if ref.doi:
+            parts.append(f"DOI: {ref.doi}")
+        if ref.citations is not None:
+            parts.append(f"{ref.citations} citações")
+        self.detail_meta.config(text=" · ".join(parts))
+        self.btn_abrir_doi.config(state="normal" if (ref.doi or ref.url) else "disabled")
+
+        self.detail_abstract.config(state="normal")
+        self.detail_abstract.delete("1.0", "end")
+        self.detail_abstract.insert("1.0", ref.abstract or "Resumo não disponível neste arquivo. Use 'Enriquecer' (OpenAlex/CrossRef) se desejar buscar.")
+        self.detail_abstract.config(state="disabled")
+
+        self.detail_notes.delete("1.0", "end")
+        self.detail_notes.insert("1.0", ref.notes or "")
+
+    def _definir_triagem(self, valor: str):
+        if self._selected_ref is None:
+            return
+        self._selected_ref.triage = valor
+        self._preencher_tabela()
+        self.status.config(text=f"Triagem atualizada: {TRIAGE_LABELS.get(valor, valor)}")
+
+    def _salvar_nota_ref(self):
+        if self._selected_ref is not None:
+            self._selected_ref.notes = self.detail_notes.get("1.0", "end").strip()
+
+    def _copiar_citacao_unica(self, formato: str):
+        if self._selected_ref is None:
+            return
+        txt = format_single_reference(self._selected_ref, formato)
+        self.clipboard_clear()
+        self.clipboard_append(txt)
+        self.status.config(text=f"Citação {NOMES_FORMATOS[formato]} copiada para a área de transferência!")
+
+    def _abrir_link_ref(self):
+        if self._selected_ref is None:
+            return
+        url = self._selected_ref.url or (
+            f"https://doi.org/{self._selected_ref.doi}" if self._selected_ref.doi else ""
+        )
+        if url:
+            webbrowser.open(url)
 
     def _atualizar_setas_tabela(self):
         seta = " ▼" if self._sort_rev else " ▲"
         for col, titulo in self._col_titles.items():
-            texto = f"{titulo}{seta}" if col == self._sort_col else titulo
-            self.tree.heading(col, text=texto)
+            self.tree.heading(col, text=f"{titulo}{seta}" if col == self._sort_col else titulo)
 
     def _ordenar_tabela(self, col: str):
         if self._sort_col == col:
@@ -1044,6 +1628,7 @@ class ScholarVizApp(tk.Tk):
     def _preencher_tabela(self):
         for item in self.tree.get_children():
             self.tree.delete(item)
+        self._tree_ref_map = {}
         col = self._sort_col
         if col == "ano":
             key_fn = lambda r: (r.year or 0)
@@ -1053,21 +1638,36 @@ class ScholarVizApp(tk.Tk):
             key_fn = lambda r: _norm_sort(", ".join(r.authors))
         elif col == "local":
             key_fn = lambda r: _norm_sort(r.venue)
+        elif col == "triagem":
+            key_fn = lambda r: _norm_sort(r.triage)
         else:
             key_fn = lambda r: _norm_sort(r.title)
         ordenadas = sorted(self._filtradas_atuais, key=key_fn, reverse=self._sort_rev)
         for idx, r in enumerate(ordenadas):
-            self.tree.insert("", "end", values=(
+            tags = ()
+            if r.triage in ("incluir", "talvez", "excluir"):
+                tags = (f"tri_{r.triage}",)
+            elif idx % 2:
+                tags = ("par",)
+            iid = self.tree.insert("", "end", values=(
                 r.title, ", ".join(r.authors), r.year or "", r.venue,
                 r.citations if r.citations is not None else "",
-            ), tags=("par",) if idx % 2 else ())
+                TRIAGE_LABELS.get(r.triage, ""),
+            ), tags=tags)
+            self._tree_ref_map[iid] = r
 
     def _mostrar_estado_inicial(self):
+        for w in self._chart_widgets:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        self._chart_widgets.clear()
         for widget in self.graficos_inner.winfo_children():
             widget.destroy()
-        self._chart_cards = []
+
         wrap = tk.Frame(self.graficos_inner, bg=cor("painel"))
-        wrap.pack(expand=True, pady=68, padx=32)
+        wrap.pack(expand=True, pady=64, padx=32)
 
         sym_name = "scholar-viz-simbolo-escuro.png" if self.escuro else "scholar-viz-simbolo-cor.png"
         self._empty_logo_ref = self._carregar_png_redimensionado(
@@ -1076,35 +1676,33 @@ class ScholarVizApp(tk.Tk):
         if self._empty_logo_ref is not None:
             tk.Label(wrap, image=self._empty_logo_ref, bg=cor("painel")).pack(pady=(0, 14))
 
-        tk.Label(
-            wrap, text="Importe sua biblioteca de referências",
-            bg=cor("painel"), fg=cor("texto"), font=(FONTE_TITULO, 15, "bold"),
-        ).pack()
+        tk.Label(wrap, text="Importe sua biblioteca de referências",
+                 bg=cor("painel"), fg=cor("texto"), font=(FONTE_TITULO, 15, "bold")).pack()
         tk.Label(
             wrap,
-            text="Selecione um arquivo exportado do Google Acadêmico, Zotero ou Mendeley\n"
-                 "na barra lateral e clique em “Gerar visualizações”.",
+            text="Selecione um ou mais arquivos (Google Acadêmico, Zotero ou Mendeley)\n"
+                 "na barra lateral ou abra um projeto salvo (.sviz).",
             bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 10), justify="center",
         ).pack(pady=(8, 16))
 
         chips = tk.Frame(wrap, bg=cor("painel"))
         chips.pack()
-        for fmt in [".bib", ".ris", ".csv", ".txt", ".xlsx", ".xls"]:
+        for fmt in [".bib", ".ris", ".csv", ".txt", ".xlsx", ".xls", ".sviz"]:
             tk.Label(
                 chips, text=fmt, bg=cor("card"), fg=cor("primaria"),
                 highlightbackground=cor("grade"), highlightthickness=1,
-                padx=10, pady=4, font=(FONTE, 9, "bold"),
-            ).pack(side="left", padx=4)
+                padx=9, pady=4, font=(FONTE, 9, "bold"),
+            ).pack(side="left", padx=3)
 
         tk.Label(
             wrap,
-            text="100% offline e sem scraping · exporta ABNT, APA, Chicago e IEEE",
+            text="100% offline por padrão · cross-filtering · rede com comunidades · HTML interativo",
             bg=cor("painel"), fg=cor("texto_suave"), font=(FONTE, 9),
         ).pack(pady=(16, 0))
 
     def _on_error(self, exc):
         try:
-            self.status.config(text="Falha ao gerar as visualizações.")
+            self.status.config(text="Falha ao executar a operação.")
             messagebox.showerror("Erro", str(exc))
         except tk.TclError:
             pass

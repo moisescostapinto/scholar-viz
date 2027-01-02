@@ -1,20 +1,18 @@
-"""Visualizações da biblioteca de referências (matplotlib, backend Agg).
+"""Visualizações bibliométricas do Scholar Viz (matplotlib, backend Agg).
 
-Cada builder retorna uma figura matplotlib (ou None quando não há dados
-suficientes). A partir das figuras geramos:
-- imagens em base64 para o relatório HTML (build_charts)
-- arquivos PNG individuais (export_charts_png)
-- cópias para exibição dentro da janela do aplicativo
-
-Suporta temas claro e escuro (set_dark_mode): todos os elementos visuais
-seguem a paleta oficial da identidade Scholar Viz ativa no momento da geração.
+Inclui gráficos principais, análises avançadas (Dispersão Citações x Ano,
+Evolução Temática, Heatmap Autor x Ano, Lei de Bradford, Lei de Lotka,
+Rede de coocorrência de palavras-chave e Nuvem comparativa), métricas
+avançadas (Índice h, i10, taxa de coautoria e CAGR) e metadados de
+interação (tooltips e cross-filtering) usados pela interface desktop.
 """
 import base64
 import io
+import math
 import os
 import re
 import zlib
-from collections import Counter
+from collections import Counter, defaultdict
 
 import matplotlib
 
@@ -22,14 +20,17 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import networkx as nx
+import numpy as np
 
 from .models import Reference
 
 STOPWORDS = set("""
 a o e ou de da do das dos em um uma uns umas para por com sem sob sobre entre como mais
-mas também sendo são foi esta estes essas esses ese esa aos às ao à pels pelas.num
+mas também sendo são foi esta estes essas esses ese esa aos às ao à pels pelas num numa
+pelo pela pelos pelas que seu sua seus suas dos das nos nas isto isso aquilo este esse
 the a an and or of in on for with to from by at as is are was were be been being that
-this these those it its into not no than then so such
+this these those it its into not no than then so such can may will also via using based
+study paper analysis results method data approach research
 """.split())
 
 # -------------------------------------------------------------------- temas
@@ -58,6 +59,7 @@ TEMAS = {
         "serie": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706", "#64748B"],
         "nuvem_fundo": "#FFFFFF",
         "nuvem_cores": ["#1D4ED8", "#0EA5E9", "#5B46E8", "#0D9488", "#D97706"],
+        "heat_cmap": "Blues",
     },
     "escuro": {
         "card": "#131D31",
@@ -82,6 +84,7 @@ TEMAS = {
         "serie": ["#3B82F6", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B", "#94A3B8"],
         "nuvem_fundo": "#131D31",
         "nuvem_cores": ["#60A5FA", "#38BDF8", "#818CF8", "#2DD4BF", "#F59E0B"],
+        "heat_cmap": "YlGnBu",
     },
 }
 
@@ -98,7 +101,7 @@ def dark_mode_ativo() -> bool:
     return _modo_escuro
 
 
-def cor(nome: str) -> str:
+def cor(nome: str):
     """Cor da paleta ativa."""
     return TEMAS["escuro" if _modo_escuro else "claro"][nome]
 
@@ -112,12 +115,12 @@ def _novo_fig(figsize):
 
 
 def _estilizar_ax(ax, titulo, xlabel=None, ylabel=None, grid_axis=None):
-    ax.set_title(titulo, fontsize=13, fontweight="bold", color=cor("texto"), pad=12)
+    ax.set_title(titulo, fontsize=12.5, fontweight="bold", color=cor("texto"), pad=11)
     if xlabel:
         ax.set_xlabel(xlabel, color=cor("texto_suave"), fontsize=9.5)
     if ylabel:
         ax.set_ylabel(ylabel, color=cor("texto_suave"), fontsize=9.5)
-    ax.tick_params(colors=cor("texto_suave"), labelsize=9)
+    ax.tick_params(colors=cor("texto_suave"), labelsize=8.8)
     for spine in ax.spines.values():
         spine.set_color(cor("grade"))
     ax.spines[["top", "right"]].set_visible(False)
@@ -136,7 +139,6 @@ def _fig_to_base64(fig) -> str:
 
 
 def _barh(names: list, values: list, title: str, color=None, highlight_top: bool = False):
-    serie = cor("serie")
     if color is None:
         cores = [cor("primaria")] * len(names)
     elif isinstance(color, list):
@@ -144,134 +146,214 @@ def _barh(names: list, values: list, title: str, color=None, highlight_top: bool
     else:
         cores = [color] * len(names)
     if highlight_top and cores:
-        # O item líder (index 0 antes do reverse) recebe o destaque âmbar
         cores = [cor("amber")] + [c for c in cores[1:]]
-    fig, ax = _novo_fig((8.2, max(2.6, 0.44 * len(names) + 1.0)))
+    fig, ax = _novo_fig((8.2, max(2.8, 0.42 * len(names) + 1.0)))
     bars = ax.barh(names[::-1], values[::-1], color=cores[::-1], height=0.66)
     if any(values):
-        ax.bar_label(bars, padding=4, fontsize=9, fontweight="bold", color=cor("texto"))
-    ax.margins(x=0.18)  # espaço para o rótulo no final de cada barra
+        ax.bar_label(bars, padding=4, fontsize=8.8, fontweight="bold", color=cor("texto"))
+    ax.margins(x=0.18)
     _estilizar_ax(ax, title, xlabel="Quantidade", grid_axis="x")
     return fig
 
 
-def _termos_frequentes(refs: list):
-    """Termos de keywords do arquivo ou, na falta, extraídos dos títulos."""
+def _termos_frequentes(refs: list, incluir_resumo: bool = False):
+    """Termos de keywords do arquivo ou extraídos dos títulos (e opcionalmente resumos)."""
     counts = Counter()
     has_keywords = any(r.keywords for r in refs)
     for r in refs:
-        if has_keywords:
-            counts.update(k.lower() for k in r.keywords)
+        if has_keywords and r.keywords:
+            counts.update(k.lower() for k in r.keywords if k.strip())
         else:
-            for word in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.title.lower()):
+            for word in re.findall(r"[A-Za-zÀ-ÿ]{4,}", (r.title or "").lower()):
+                if word not in STOPWORDS:
+                    counts[word] += 1
+        if incluir_resumo and getattr(r, "abstract", ""):
+            for word in re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.abstract.lower()):
                 if word not in STOPWORDS:
                     counts[word] += 1
     return counts, has_keywords
 
 
-# ------------------------------------------------------------------ gráficos
-def chart_publications_per_year(refs: list):
+# ----------------------------------------------------------- gráficos principais
+def chart_publications_per_year(refs: list, n: int | None = None, log_scale: bool = False,
+                                incluir_resumo: bool = False):
     years = [r.year for r in refs if r.year]
     if not years:
         return None
     ordered = sorted(Counter(years).items())
-    n = len(ordered)
+    if n and len(ordered) > n:
+        ordered = ordered[-n:]
+    cnt = len(ordered)
     vals = [c for _, c in ordered]
     pico = max(vals) if vals else 0
-    cores = [cor("amber") if (c == pico and n > 1) else cor("primaria") for c in vals]
-    fig, ax = _novo_fig((max(8.2, 0.62 * n + 2), 4.1))
-    x = list(range(n))
+    cores = [cor("amber") if (c == pico and cnt > 1) else cor("primaria") for c in vals]
+    fig, ax = _novo_fig((max(8.0, 0.58 * cnt + 2), 3.9))
+    x = list(range(cnt))
     bars = ax.bar(x, vals, color=cores, width=0.66)
-    ax.bar_label(bars, padding=3, fontsize=9, fontweight="bold", color=cor("texto"))
+    ax.bar_label(bars, padding=3, fontsize=8.8, fontweight="bold", color=cor("texto"))
     ax.margins(y=0.18)
     ax.set_xticks(x)
     labels = [str(y) for y, _ in ordered]
-    if n > 6:
-        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=9)
+    if cnt > 6:
+        ax.set_xticklabels(labels, rotation=42, ha="right", fontsize=8.8)
     else:
         ax.set_xticklabels(labels)
     _estilizar_ax(ax, "Publicações por ano", ylabel="Nº de publicações", grid_axis="y")
     ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    total = sum(vals) or 1
+    fig._sv_meta = {
+        "kind": "bar_v",
+        "filter_key": "ano",
+        "labels": [y for y, _ in ordered],
+        "display_labels": labels,
+        "values": vals,
+        "total": total,
+        "bars": list(bars),
+    }
     return fig
 
 
-def chart_top_authors(refs: list, n: int = 10):
+def chart_top_authors(refs: list, n: int = 10, log_scale: bool = False,
+                      incluir_resumo: bool = False):
     counts = Counter(a for r in refs for a in r.authors)
     if not counts:
         return None
     top = counts.most_common(n)
-    return _barh([a for a, _ in top], [c for _, c in top], f"Top {n} autores",
-                 color=cor("primaria"), highlight_top=False)
+    names = [a for a, _ in top]
+    vals = [c for _, c in top]
+    fig = _barh(names, vals, f"Top {len(top)} autores", color=cor("primaria"), highlight_top=False)
+    bars = list(fig.axes[0].containers[0]) if fig.axes[0].containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "autor",
+        "labels": names[::-1],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": len(refs) or 1,
+        "bars": bars,
+        "unit": "artigo(s)",
+    }
+    return fig
 
 
-def chart_keywords(refs: list, n: int = 15):
-    counts, has_keywords = _termos_frequentes(refs)
-    top = counts.most_common(n) or [("sem dados", 0)]
-    return _barh([t for t, _ in top], [c for _, c in top],
-                 "Termos frequentes" + ("" if has_keywords else " (extraídos dos títulos)"),
-                 color=cor("secundaria"))
+def chart_keywords(refs: list, n: int = 15, log_scale: bool = False,
+                   incluir_resumo: bool = False):
+    counts, has_keywords = _termos_frequentes(refs, incluir_resumo=incluir_resumo)
+    top = counts.most_common(n)
+    if not top:
+        return None
+    names = [t for t, _ in top]
+    vals = [c for _, c in top]
+    sufixo = "" if has_keywords else " (títulos)"
+    if incluir_resumo:
+        sufixo = " (incl. resumos)"
+    fig = _barh(names, vals, f"Termos frequentes{sufixo}", color=cor("secundaria"))
+    bars = list(fig.axes[0].containers[0]) if fig.axes[0].containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "palavra_chave",
+        "labels": names[::-1],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": sum(counts.values()) or 1,
+        "bars": bars,
+        "unit": "ocorrência(s)",
+    }
+    return fig
 
 
-def chart_nuvem_palavras(refs: list):
-    """Nuvem de palavras a partir das keywords ou dos títulos."""
+def chart_nuvem_palavras(refs: list, n: int | None = None, log_scale: bool = False,
+                         incluir_resumo: bool = False):
+    """Nuvem de palavras a partir das keywords ou dos títulos/resumos."""
     try:
         from wordcloud import WordCloud
     except ImportError:
         return None
-    counts, has_keywords = _termos_frequentes(refs)
+    counts, has_keywords = _termos_frequentes(refs, incluir_resumo=incluir_resumo)
     if not counts:
         return None
+    if n:
+        counts = Counter(dict(counts.most_common(n * 4)))
     paleta = cor("nuvem_cores")
 
     def color_func(word, font_size, position, orientation, font_path, random_state):
         return paleta[zlib.crc32(word.encode("utf-8")) % len(paleta)]
 
-    wc = WordCloud(width=1000, height=500, background_color=cor("nuvem_fundo"),
+    wc = WordCloud(width=1000, height=460, background_color=cor("nuvem_fundo"),
                    color_func=color_func, collocations=False, min_font_size=10,
                    prefer_horizontal=1.0, random_state=42)
     wc.generate_from_frequencies(counts)
-    fig, ax = _novo_fig((10, 5))
+    fig, ax = _novo_fig((9.4, 4.4))
     ax.imshow(wc, interpolation="bilinear")
     ax.axis("off")
-    ax.set_title("Nuvem de palavras" + ("" if has_keywords else " (extraída dos títulos)"),
-                 fontsize=13, fontweight="bold", color=cor("texto"), pad=10)
+    sufixo = " (incl. resumos)" if incluir_resumo else ("" if has_keywords else " (títulos)")
+    ax.set_title(f"Nuvem de palavras{sufixo}",
+                 fontsize=12.5, fontweight="bold", color=cor("texto"), pad=10)
     return fig
 
 
-def chart_top_venues(refs: list, n: int = 10):
+def chart_top_venues(refs: list, n: int = 10, log_scale: bool = False,
+                     incluir_resumo: bool = False):
     counts = Counter(r.venue for r in refs if r.venue)
     if not counts:
         return None
     top = counts.most_common(n)
+    names = [v for v, _ in top]
+    vals = [c for _, c in top]
     serie = cor("serie")
     cores = [serie[i % len(serie)] for i in range(len(top))]
-    return _barh([v for v, _ in top], [c for _, c in top],
-                 f"Periódicos e eventos ({'top ' + str(n) if len(top) > n else 'todos'})",
-                 color=cores)
+    fig = _barh(names, vals, f"Periódicos e eventos (top {len(top)})", color=cores)
+    bars = list(fig.axes[0].containers[0]) if fig.axes[0].containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "venue",
+        "labels": names[::-1],
+        "display_labels": names[::-1],
+        "values": vals[::-1],
+        "total": len(refs) or 1,
+        "bars": bars,
+        "unit": "artigo(s)",
+    }
+    return fig
 
 
-def chart_top_cited(refs: list, n: int = 10):
-    cited = [(r.citations, r.title) for r in refs if r.citations]
+def chart_top_cited(refs: list, n: int = 10, log_scale: bool = False,
+                    incluir_resumo: bool = False):
+    cited = [r for r in refs if r.citations]
     if not cited:
         return None
-    cited.sort(reverse=True)
+    cited.sort(key=lambda r: r.citations or 0, reverse=True)
     top = cited[:n]
-    labels = [(t[:45] + "…") if len(t) > 45 else t for _, t in top]
-    return _barh(labels, [c for c, _ in top], "Mais citadas",
-                 color=cor("destaque"), highlight_top=True)
+    labels = [(r.title[:44] + "…") if len(r.title) > 44 else r.title for r in top]
+    vals = [r.citations for r in top]
+    fig = _barh(labels, vals, "Mais citadas", color=cor("destaque"), highlight_top=True)
+    ax = fig.axes[0]
+    if log_scale and max(vals) > 0:
+        ax.set_xscale("log")
+        ax.set_xlabel("Citações (escala log)", color=cor("texto_suave"), fontsize=9.5)
+    bars = list(ax.containers[0]) if ax.containers else []
+    fig._sv_meta = {
+        "kind": "bar_h",
+        "filter_key": "ref",
+        "refs": top[::-1],
+        "labels": [r.title for r in top[::-1]],
+        "display_labels": labels[::-1],
+        "values": vals[::-1],
+        "total": sum(vals) or 1,
+        "bars": bars,
+        "unit": "citações",
+    }
+    return fig
 
 
-def chart_coauthorship_network(refs: list, max_authors: int = 15):
-    """Rede de coautoria com hierarquia cromática oficial do Scholar Viz.
-
-    - autor de maior impacto (mais citações ou maior produção) em âmbar
-    - demais nós na sequência cobalto/ciano/índigo/teal
-    - espessura da aresta proporcional às colaborações
-    """
+def chart_coauthorship_network(refs: list, max_authors: int = 15, n: int | None = None,
+                               log_scale: bool = False, incluir_resumo: bool = False):
+    """Rede de coautoria estática (PNG/HTML)."""
+    limit = n or max_authors
     counts = Counter(a for r in refs for a in r.authors)
     if len(counts) < 2:
         return None
-    top = [a for a, _ in counts.most_common(max_authors)]
+    top = [a for a, _ in counts.most_common(limit)]
     top_set = set(top)
 
     cit_autor = Counter()
@@ -295,29 +377,27 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
         return None
 
     pos = nx.spring_layout(graph, seed=42, k=0.9, iterations=200)
-
     metrica = cit_autor if cit_autor else counts
-    destaque_autor = max(graph.nodes, key=lambda n: metrica[n])
+    destaque_autor = max(graph.nodes, key=lambda nd: metrica[nd])
     serie_base = [cor("primaria"), cor("destaque"), cor("secundaria"), cor("teal")]
 
     if cit_autor:
         max_cit = max(cit_autor.values()) or 1
-        sizes = [720 + 2300 * (cit_autor[n] / max_cit) for n in graph.nodes]
-        legenda = "tamanho do nó proporcional a citações"
+        sizes = [720 + 2300 * (cit_autor[nd] / max_cit) for nd in graph.nodes]
+        legenda = "tamanho proporcional a citações"
     else:
-        sizes = [620 + 360 * counts[n] for n in graph.nodes]
-        legenda = "tamanho do nó proporcional a publicações"
+        sizes = [620 + 360 * counts[nd] for nd in graph.nodes]
+        legenda = "tamanho proporcional a publicações"
 
     node_colors = [
-        cor("amber") if n == destaque_autor else serie_base[idx % len(serie_base)]
-        for idx, n in enumerate(graph.nodes)
+        cor("amber") if nd == destaque_autor else serie_base[idx % len(serie_base)]
+        for idx, nd in enumerate(graph.nodes)
     ]
     larguras = [2.0 + 1.5 * graph[u][v]["weight"] for u, v in graph.edges]
 
-    fig, ax = _novo_fig((9, 6.5))
+    fig, ax = _novo_fig((8.8, 5.8))
     nx.draw_networkx_edges(graph, pos, ax=ax, edge_color=cor("arestas"),
                            width=larguras, alpha=0.6)
-    # Anel sutil ao redor do autor destaque (ecoa o vértice âmbar da marca)
     nx.draw_networkx_nodes(
         graph, pos, nodelist=[destaque_autor], ax=ax,
         node_size=[sizes[list(graph.nodes).index(destaque_autor)] * 1.42],
@@ -326,7 +406,7 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
     nx.draw_networkx_nodes(graph, pos, ax=ax, node_size=sizes,
                            node_color=node_colors, edgecolors=cor("borda_no"),
                            linewidths=1.8)
-    for idx, author in enumerate(graph.nodes):
+    for author in graph.nodes:
         label = author.split()[-1]
         if len(label) > 12:
             label = label[:11] + "…"
@@ -337,7 +417,7 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
                 color=cor_lbl, ha="center", va="center", zorder=5)
 
     ax.set_title(f"Rede de coautoria ({legenda} · âmbar = maior impacto)",
-                 fontsize=12, fontweight="bold", color=cor("texto"), pad=10)
+                 fontsize=11.8, fontweight="bold", color=cor("texto"), pad=10)
     ax.axis("off")
     xs = [p[0] for p in pos.values()]
     ys = [p[1] for p in pos.values()]
@@ -345,6 +425,345 @@ def chart_coauthorship_network(refs: list, max_authors: int = 15):
     my = (max(ys) - min(ys)) * 0.2 + 0.16
     ax.set_xlim(min(xs) - mx, max(xs) + mx)
     ax.set_ylim(min(ys) - my, max(ys) + my)
+    return fig
+
+
+# ----------------------------------------------------------- gráficos avançados
+def chart_citations_vs_year(refs: list, n: int | None = None, log_scale: bool = False,
+                            incluir_resumo: bool = False):
+    """Dispersão de bolhas Citações x Ano (identifica clássicos e recentes virais)."""
+    valid = [r for r in refs if r.year is not None and r.citations is not None]
+    if not valid:
+        return None
+    xs = [r.year for r in valid]
+    ys = [r.citations for r in valid]
+    max_cit = max(ys) or 1
+    sizes = [70 + 520 * math.sqrt(c / max_cit) for c in ys]
+    median_year = float(np.median(xs))
+    median_cit = float(np.median(ys))
+
+    colors = []
+    for r in valid:
+        if r.citations >= median_cit and r.year <= median_year:
+            colors.append(cor("amber"))      # clássico de alto impacto
+        elif r.citations >= median_cit and r.year > median_year:
+            colors.append(cor("destaque"))   # recente de alto impacto
+        else:
+            colors.append(cor("primaria"))
+
+    fig, ax = _novo_fig((8.6, 4.6))
+    sc = ax.scatter(xs, ys, s=sizes, c=colors, alpha=0.80,
+                    edgecolors=cor("borda_no"), linewidths=1.2)
+    # Linhas guia discretas nas medianas
+    ax.axvline(median_year, linestyle="--", linewidth=0.9, color=cor("grade"), alpha=0.9)
+    ax.axhline(median_cit, linestyle="--", linewidth=0.9, color=cor("grade"), alpha=0.9)
+
+    # Anotar os top 3 artigos mais citados (evitando cortar na borda direita)
+    for r in sorted(valid, key=lambda x: x.citations, reverse=True)[:3]:
+        lbl = (r.title[:28] + "…") if len(r.title) > 28 else r.title
+        na_direita = r.year > median_year
+        ax.annotate(lbl, (r.year, r.citations),
+                    xytext=(-8 if na_direita else 8, 7),
+                    ha="right" if na_direita else "left",
+                    textcoords="offset points", fontsize=7.8,
+                    color=cor("texto"), fontweight="bold")
+    ax.margins(x=0.14, y=0.14)
+
+    if log_scale:
+        ax.set_yscale("symlog", linthresh=1)
+        ylabel = "Citações (escala log)"
+    else:
+        ylabel = "Citações"
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    _estilizar_ax(ax, "Dispersão Citações × Ano (âmbar = clássico · ciano = recente em alta)",
+                  xlabel="Ano de publicação", ylabel=ylabel, grid_axis="y")
+    fig._sv_meta = {
+        "kind": "scatter",
+        "filter_key": "ref",
+        "refs": valid,
+        "scatter": sc,
+        "xs": xs,
+        "ys": ys,
+    }
+    return fig
+
+
+def chart_topic_evolution(refs: list, n: int = 6, log_scale: bool = False,
+                          incluir_resumo: bool = False):
+    """Evolução temporal (área empilhada) dos principais termos/palavras-chave."""
+    dated = [r for r in refs if r.year]
+    if len(set(r.year for r in dated)) < 2:
+        return None
+    limit = min(max(n or 6, 3), 8)
+    counts, has_kw = _termos_frequentes(dated, incluir_resumo=incluir_resumo)
+    top_terms = [t for t, _ in counts.most_common(limit)]
+    if not top_terms:
+        return None
+    years = sorted({r.year for r in dated})
+    series_map = {t: [0] * len(years) for t in top_terms}
+    y_index = {y: i for i, y in enumerate(years)}
+
+    for r in dated:
+        yi = y_index[r.year]
+        if has_kw and r.keywords:
+            bag = {k.lower() for k in r.keywords}
+        else:
+            bag = set(re.findall(r"[A-Za-zÀ-ÿ]{4,}", (r.title or "").lower()))
+        if incluir_resumo and r.abstract:
+            bag |= set(re.findall(r"[A-Za-zÀ-ÿ]{4,}", r.abstract.lower()))
+        for t in top_terms:
+            if t in bag:
+                series_map[t][yi] += 1
+
+    matrix = [series_map[t] for t in top_terms]
+    if sum(sum(row) for row in matrix) == 0:
+        return None
+
+    serie_cor = cor("serie")
+    cores = [serie_cor[i % len(serie_cor)] for i in range(len(top_terms))]
+    fig, ax = _novo_fig((8.6, 4.4))
+    ax.stackplot(years, *matrix, labels=top_terms, colors=cores, alpha=0.82,
+                 edgecolor=cor("card"), linewidth=0.8)
+    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.legend(loc="upper left", frameon=True, facecolor=cor("card"),
+              edgecolor=cor("grade"), labelcolor=cor("texto"), fontsize=8.3, ncol=2)
+    _estilizar_ax(ax, "Evolução temática por ano", xlabel="Ano",
+                  ylabel="Nº de artigos com o termo", grid_axis="y")
+    return fig
+
+
+def chart_author_heatmap(refs: list, n: int = 10, log_scale: bool = False,
+                         incluir_resumo: bool = False):
+    """Heatmap Autor × Ano mostrando intensidade e continuidade produtiva."""
+    dated = [r for r in refs if r.year and r.authors]
+    if not dated:
+        return None
+    years = sorted({r.year for r in dated})
+    if len(years) < 2:
+        return None
+    author_counts = Counter(a for r in dated for a in r.authors)
+    top_authors = [a for a, _ in author_counts.most_common(n or 10)]
+    if not top_authors:
+        return None
+    grid = np.zeros((len(top_authors), len(years)), dtype=int)
+    a_idx = {a: i for i, a in enumerate(top_authors)}
+    y_idx = {y: j for j, y in enumerate(years)}
+    for r in dated:
+        j = y_idx[r.year]
+        for a in r.authors:
+            if a in a_idx:
+                grid[a_idx[a], j] += 1
+
+    fig, ax = _novo_fig((max(8.0, 0.58 * len(years) + 3.2), max(3.4, 0.42 * len(top_authors) + 1.4)))
+    cmap = cor("heat_cmap")
+    im = ax.imshow(grid, aspect="auto", cmap=cmap)
+    ax.set_xticks(range(len(years)))
+    ax.set_xticklabels([str(y) for y in years], rotation=40 if len(years) > 8 else 0,
+                       ha="right" if len(years) > 8 else "center", fontsize=8.5)
+    ax.set_yticks(range(len(top_authors)))
+    short_names = [(a[:24] + "…") if len(a) > 24 else a for a in top_authors]
+    ax.set_yticklabels(short_names, fontsize=8.6)
+    vmax = int(grid.max()) or 1
+    for i in range(len(top_authors)):
+        for j in range(len(years)):
+            v = int(grid[i, j])
+            if v > 0:
+                if dark_mode_ativo():
+                    txt_col = "#FFFFFF" if v >= vmax * 0.45 else "#0F172A"
+                else:
+                    txt_col = "#FFFFFF" if v >= vmax * 0.55 else cor("texto")
+                ax.text(j, i, str(v), ha="center", va="center",
+                        fontsize=8.2, fontweight="bold", color=txt_col)
+    cbar = fig.colorbar(im, ax=ax, shrink=0.82, pad=0.02)
+    cbar.ax.tick_params(colors=cor("texto_suave"), labelsize=8)
+    cbar.set_label("Publicações", color=cor("texto_suave"), fontsize=8.5)
+    _estilizar_ax(ax, "Heatmap de produtividade (Autor × Ano)")
+    fig._sv_meta = {
+        "kind": "heatmap",
+        "authors": top_authors,
+        "years": years,
+        "grid": grid,
+    }
+    return fig
+
+
+def chart_bradford(refs: list, n: int | None = None, log_scale: bool = False,
+                   incluir_resumo: bool = False):
+    """Lei de Bradford: concentração acumulada de artigos por periódico."""
+    counts = Counter(r.venue for r in refs if r.venue)
+    if len(counts) < 3:
+        return None
+    ordered = counts.most_common()
+    ranks = list(range(1, len(ordered) + 1))
+    cum = np.cumsum([c for _, c in ordered])
+    total = int(cum[-1])
+    z1 = total / 3.0
+    z2 = 2 * total / 3.0
+
+    fig, ax = _novo_fig((8.4, 4.3))
+    ax.plot(ranks, cum, marker="o", color=cor("primaria"), linewidth=2.2,
+            markersize=5.5, label="Artigos acumulados")
+    ax.set_xscale("log")
+    if len(ranks) <= 12:
+        ax.set_xticks(ranks)
+        ax.get_xaxis().set_major_formatter(plt.ScalarFormatter())
+        ax.xaxis.set_minor_formatter(plt.NullFormatter())
+    ax.axhline(z1, linestyle="--", color=cor("amber"), linewidth=1.1, label="Limite Zona 1 (núcleo)")
+    ax.axhline(z2, linestyle="--", color=cor("teal"), linewidth=1.1, label="Limite Zona 2")
+    ax.fill_between(ranks, 0, np.minimum(cum, z1), color=cor("amber"), alpha=0.10)
+    ax.legend(loc="lower right", frameon=True, facecolor=cor("card"),
+              edgecolor=cor("grade"), labelcolor=cor("texto"), fontsize=8.3)
+    _estilizar_ax(ax, "Lei de Bradford (núcleo de periódicos/eventos)",
+                  xlabel="Ranking de veículos (escala log)",
+                  ylabel="Publicações acumuladas", grid_axis="y")
+    return fig
+
+
+def chart_lotka(refs: list, n: int | None = None, log_scale: bool = False,
+                incluir_resumo: bool = False):
+    """Lei de Lotka: número de autores por quantidade de publicações vs 1/n²."""
+    author_pubs = Counter(a for r in refs for a in r.authors)
+    if len(author_pubs) < 3:
+        return None
+    dist = Counter(author_pubs.values())
+    xs = sorted(dist.keys())
+    obs = [dist[x] for x in xs]
+    c1 = dist.get(1, max(obs))
+    theo = [c1 / (x ** 2) for x in xs]
+
+    fig, ax = _novo_fig((8.2, 4.2))
+    width = 0.52
+    ax.bar([str(x) for x in xs], obs, width=width, color=cor("primaria"),
+           alpha=0.88, label="Observado")
+    ax.plot([str(x) for x in xs], theo, marker="o", color=cor("amber"),
+            linewidth=2.0, markersize=6, label="Teórico (Lotka: C/n²)")
+    ax.yaxis.set_major_locator(plt.MaxNLocator(integer=True))
+    ax.legend(frameon=True, facecolor=cor("card"),
+              edgecolor=cor("grade"), labelcolor=cor("texto"), fontsize=8.5)
+    _estilizar_ax(ax, "Lei de Lotka (produtividade de autores)",
+                  xlabel="Publicações por autor (n)",
+                  ylabel="Nº de autores", grid_axis="y")
+    return fig
+
+
+def chart_keyword_cooccurrence(refs: list, n: int = 16, log_scale: bool = False,
+                               incluir_resumo: bool = False):
+    """Rede estática de coocorrência de palavras-chave."""
+    term_freq = Counter()
+    pair_freq = Counter()
+    has_kw = any(r.keywords for r in refs)
+    for r in refs:
+        if has_kw and r.keywords:
+            bag = sorted({k.lower().strip() for k in r.keywords if k.strip()})
+        else:
+            bag = sorted({w for w in re.findall(r"[A-Za-zÀ-ÿ]{4,}", (r.title or "").lower())
+                          if w not in STOPWORDS})[:8]
+        term_freq.update(bag)
+        for i in range(len(bag)):
+            for j in range(i + 1, len(bag)):
+                pair_freq[(bag[i], bag[j])] += 1
+
+    if len(term_freq) < 3 or not pair_freq:
+        return None
+    top_terms = {t for t, _ in term_freq.most_common(n or 16)}
+    graph = nx.Graph()
+    for (u, v), w in pair_freq.items():
+        if u in top_terms and v in top_terms:
+            graph.add_edge(u, v, weight=w)
+    if graph.number_of_edges() == 0:
+        return None
+
+    # Layout com espaçamento generoso mesmo quando há componentes desconexos
+    comps = list(nx.connected_components(graph))
+    pos = {}
+    if len(comps) > 1:
+        cols = math.ceil(math.sqrt(len(comps)))
+        for idx, comp in enumerate(sorted(comps, key=len, reverse=True)):
+            sub = graph.subgraph(comp)
+            local = nx.spring_layout(sub, seed=42, k=1.8, iterations=220) if len(comp) > 1 else {next(iter(comp)): (0.0, 0.0)}
+            cx = (idx % cols) * 3.1
+            cy = -(idx // cols) * 2.7
+            for nd, (lx, ly) in local.items():
+                pos[nd] = (cx + lx * 0.95, cy + ly * 0.95)
+    else:
+        pos = nx.spring_layout(graph, seed=42, k=2.1, iterations=220)
+
+    max_f = max(term_freq[nd] for nd in graph.nodes) or 1
+    sizes = [240 + 780 * (term_freq[nd] / max_f) for nd in graph.nodes]
+    serie = [cor("primaria"), cor("destaque"), cor("secundaria"), cor("teal"), cor("amber")]
+    colors = [serie[i % len(serie)] for i in range(len(graph.nodes))]
+    widths = [1.0 + 1.2 * graph[u][v]["weight"] for u, v in graph.edges]
+
+    fig, ax = _novo_fig((9.2, 5.6))
+    nx.draw_networkx_edges(graph, pos, ax=ax, edge_color=cor("arestas"), width=widths, alpha=0.55)
+    nx.draw_networkx_nodes(graph, pos, ax=ax, node_size=sizes, node_color=colors,
+                           edgecolors=cor("borda_no"), linewidths=1.5)
+    for nd in graph.nodes:
+        px, py = pos[nd]
+        ax.text(px, py + 0.14, nd[:15], fontsize=7.8, fontweight="bold",
+                color=cor("texto"), ha="center", va="bottom",
+                bbox=dict(boxstyle="round,pad=0.16", facecolor=cor("card"),
+                          edgecolor="none", alpha=0.82))
+    xs = [p[0] for p in pos.values()]
+    ys = [p[1] for p in pos.values()]
+    pad_x = max((max(xs) - min(xs)) * 0.16, 0.55)
+    pad_y = max((max(ys) - min(ys)) * 0.20, 0.55)
+    ax.set_xlim(min(xs) - pad_x, max(xs) + pad_x)
+    ax.set_ylim(min(ys) - pad_y, max(ys) + pad_y)
+    ax.set_title("Coocorrência de palavras-chave", fontsize=12.2,
+                 fontweight="bold", color=cor("texto"), pad=10)
+    ax.axis("off")
+    return fig
+
+
+def chart_wordcloud_compare(refs: list, n: int | None = None, log_scale: bool = False,
+                            incluir_resumo: bool = False):
+    """Nuvem comparativa: primeira metade vs segunda metade do período."""
+    try:
+        from wordcloud import WordCloud
+    except ImportError:
+        return None
+    dated = [r for r in refs if r.year]
+    years = sorted({r.year for r in dated})
+    if len(years) < 2:
+        return None
+    mid = years[len(years) // 2]
+    g1 = [r for r in dated if r.year < mid]
+    g2 = [r for r in dated if r.year >= mid]
+    if not g1 or not g2:
+        return None
+    c1, _ = _termos_frequentes(g1, incluir_resumo=incluir_resumo)
+    c2, _ = _termos_frequentes(g2, incluir_resumo=incluir_resumo)
+    if not c1 or not c2:
+        return None
+
+    paleta1 = [cor("primaria"), cor("secundaria"), cor("arestas")]
+    paleta2 = [cor("amber"), cor("destaque"), cor("teal")]
+
+    def mk_cf(pal):
+        return lambda word, *args, **kwargs: pal[zlib.crc32(word.encode("utf-8")) % len(pal)]
+
+    wc1 = WordCloud(width=520, height=340, background_color=cor("nuvem_fundo"),
+                    color_func=mk_cf(paleta1), collocations=False, random_state=42)
+    wc2 = WordCloud(width=520, height=340, background_color=cor("nuvem_fundo"),
+                    color_func=mk_cf(paleta2), collocations=False, random_state=42)
+    wc1.generate_from_frequencies(c1)
+    wc2.generate_from_frequencies(c2)
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.8, 4.2))
+    fig.patch.set_facecolor(cor("card"))
+    for ax, wc, tit in (
+        (ax1, wc1, f"Período inicial ({min(r.year for r in g1)}–{max(r.year for r in g1)})"),
+        (ax2, wc2, f"Período recente ({min(r.year for r in g2)}–{max(r.year for r in g2)})"),
+    ):
+        ax.set_facecolor(cor("card"))
+        ax.imshow(wc, interpolation="bilinear")
+        ax.axis("off")
+        ax.set_title(tit, fontsize=11.5, fontweight="bold", color=cor("texto"), pad=8)
+    fig.suptitle("Nuvem comparativa entre períodos", fontsize=12.8,
+                 fontweight="bold", color=cor("texto"), y=1.02)
+    plt.tight_layout()
     return fig
 
 
@@ -359,25 +778,34 @@ CHART_BUILDERS = [
     ("Rede de coautoria", "rede_de_coautoria", chart_coauthorship_network),
 ]
 
+ADVANCED_CHART_BUILDERS = [
+    ("Dispersão Citações × Ano", "citacoes_vs_ano", chart_citations_vs_year),
+    ("Evolução temática por ano", "evolucao_tematica", chart_topic_evolution),
+    ("Heatmap Autor × Ano", "heatmap_autor_ano", chart_author_heatmap),
+    ("Lei de Bradford (periódicos)", "lei_de_bradford", chart_bradford),
+    ("Lei de Lotka (produtividade)", "lei_de_lotka", chart_lotka),
+    ("Coocorrência de palavras-chave", "coocorrencia_palavras", chart_keyword_cooccurrence),
+    ("Nuvem comparativa de períodos", "nuvem_comparativa", chart_wordcloud_compare),
+]
 
-def build_charts(refs: list) -> dict:
-    """Gera todos os gráficos aplicáveis e retorna {título: imagem_base64}."""
+
+def build_charts(refs: list, include_advanced: bool = True) -> dict:
+    """Gera gráficos aplicáveis e retorna {título: imagem_base64}."""
     charts = {}
-    for title, _slug, builder in CHART_BUILDERS:
+    pool = CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
+    for title, _slug, builder in pool:
         fig = builder(refs)
         if fig is not None:
             charts[title] = _fig_to_base64(fig)
     return charts
 
 
-def export_charts_png(refs: list, folder: str) -> list:
-    """Salva cada gráfico aplicável como arquivo PNG individual na pasta informada.
-
-    Retorna a lista de caminhos dos arquivos criados.
-    """
+def export_charts_png(refs: list, folder: str, include_advanced: bool = True) -> list:
+    """Salva cada gráfico aplicável como PNG individual na pasta informada."""
     os.makedirs(folder, exist_ok=True)
     saved = []
-    for index, (title, slug, builder) in enumerate(CHART_BUILDERS, start=1):
+    pool = CHART_BUILDERS + (ADVANCED_CHART_BUILDERS if include_advanced else [])
+    for index, (title, slug, builder) in enumerate(pool, start=1):
         fig = builder(refs)
         if fig is None:
             continue
@@ -394,12 +822,47 @@ def compute_stats(refs: list) -> dict:
     citations = [r.citations for r in refs if r.citations is not None]
     authors = {a for r in refs for a in r.authors}
     venues = {r.venue for r in refs if r.venue}
+
+    # Índice h (Hirsch) e índice i10
+    sorted_cits = sorted(citations, reverse=True)
+    h_index = 0
+    for idx, c in enumerate(sorted_cits, start=1):
+        if c >= idx:
+            h_index = idx
+        else:
+            break
+    i10_index = sum(1 for c in citations if c >= 10)
+
+    # Média de autores e taxa de coautoria
+    total_refs = len(refs)
+    media_autores = (
+        round(sum(len(r.authors) for r in refs) / total_refs, 2) if total_refs else 0.0
+    )
+    pct_coautoria = (
+        round(100.0 * sum(1 for r in refs if len(r.authors) >= 2) / total_refs, 1)
+        if total_refs else 0.0
+    )
+
+    # CAGR (taxa de crescimento anual composto)
+    cagr = None
+    if years:
+        y_counts = Counter(years)
+        y_min, y_max = min(years), max(years)
+        span = y_max - y_min
+        if span >= 1 and y_counts[y_min] > 0:
+            cagr = round(((y_counts[y_max] / y_counts[y_min]) ** (1.0 / span) - 1.0) * 100.0, 1)
+
     return {
-        "total": len(refs),
+        "total": total_refs,
         "autores": len(authors),
         "periodicos_eventos": len(venues),
         "ano_inicial": min(years) if years else None,
         "ano_final": max(years) if years else None,
         "citacoes_total": sum(citations) if citations else None,
         "media_citacoes": round(sum(citations) / len(citations), 1) if citations else None,
+        "h_index": h_index if citations else None,
+        "i10_index": i10_index if citations else None,
+        "media_autores": media_autores,
+        "pct_coautoria": pct_coautoria,
+        "cagr": cagr,
     }

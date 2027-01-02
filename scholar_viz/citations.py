@@ -95,6 +95,10 @@ def format_abnt(ref) -> str:
     if local:
         partes.append(local + ",")
     partes.append(_ano(ref) + ".")
+    if getattr(ref, "doi", ""):
+        partes.append(f"DOI: {ref.doi}.")
+    elif getattr(ref, "url", ""):
+        partes.append(f"Disponível em: {ref.url}.")
     return " ".join(partes)
 
 
@@ -109,6 +113,10 @@ def format_apa(ref) -> str:
     partes.append(titulo + ".")
     if venue:
         partes.append(venue + ".")
+    if getattr(ref, "doi", ""):
+        partes.append(f"https://doi.org/{ref.doi}")
+    elif getattr(ref, "url", ""):
+        partes.append(ref.url)
     return " ".join(partes)
 
 
@@ -123,6 +131,10 @@ def format_chicago(ref) -> str:
     partes.append(f"“{titulo}.”")
     if venue:
         partes.append(venue + ".")
+    if getattr(ref, "doi", ""):
+        partes.append(f"https://doi.org/{ref.doi}.")
+    elif getattr(ref, "url", ""):
+        partes.append(f"{ref.url}.")
     return " ".join(partes)
 
 
@@ -137,6 +149,8 @@ def format_ieee(ref) -> str:
     if venue:
         partes.append(venue + ",")
     partes.append(_ano(ref) + ".")
+    if getattr(ref, "doi", ""):
+        partes.append(f"doi: {ref.doi}.")
     return " ".join(partes)
 
 
@@ -155,6 +169,13 @@ def _chave_ordenacao(ref):
         sobrenome, _ = _partes_nome(ref.authors[0])
         return (sobrenome.lower(), ref.title.lower())
     return ("", ref.title.lower())
+
+
+def format_single_reference(ref, formato: str) -> str:
+    """Formata uma única referência no estilo escolhido."""
+    if formato not in FORMATOS:
+        raise ValueError(f"Formato '{formato}' não suportado. Use: {', '.join(FORMATOS)}")
+    return FORMATOS[formato](ref)
 
 
 def formatar_referencias(refs: list, formato: str) -> str:
