@@ -62,6 +62,20 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
+### Ubuntu / Debian (pacote .deb — recomendado)
+
+```bash
+# Baixe o arquivo scholar-viz_1.1.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.1.0_all.deb
+
+# Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
+scholar-viz
+```
+
+O pacote instala o aplicativo no menu de aplicativos e as dependências via apt
+(`python3>=3.10`, `python3-tk`, `python3-matplotlib`, `python3-networkx`).
+Requer Ubuntu 22.04 ou superior.
+
 ## Uso
 
 ### Interface gráfica (recomendado)
@@ -119,6 +133,20 @@ equivale ao `scholar-viz-cli`):
 ./dist/ScholarViz/ScholarViz exemplos/exemplo.csv -o relatorio.html --png-dir graficos/
 ```
 
+## Gerando o pacote .deb (Ubuntu/Debian)
+
+```bash
+bash packaging/build-deb.sh
+# gera dist-deb/scholar-viz_1.1.0_all.deb
+```
+
+O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
+declara as demais dependências via apt. Para instalar no próprio Ubuntu:
+
+```bash
+sudo apt install ./dist-deb/scholar-viz_1.1.0_all.deb
+```
+
 ## Formatos aceitos
 
 | Formato | Extensão | Observações |
@@ -144,6 +172,8 @@ scholar-viz/
 ├── app.py               # Interface gráfica (Tkinter)
 ├── cli.py               # Interface de linha de comando
 ├── build.py             # Build dos executáveis com PyInstaller
+├── packaging/
+│   └── build-deb.sh     # Build do pacote .deb para Ubuntu/Debian
 ├── scholar_viz/
 │   ├── models.py        # Modelo de dados (Reference)
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
