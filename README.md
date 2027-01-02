@@ -28,11 +28,11 @@ Aplicativo de desktop (Linux, Windows e macOS) para análise bibliométrica inte
 ## Principais funcionalidades
 
 - **Abas organizadas:**
-  - **Gráficos:** Publicações por ano (`Top: Tudo` por padrão), Autores mais publicados, Termos frequentes, Nuvem de palavras (com exportação em PNG e `.txt` no formato `palavra, numero`), Periódicos e eventos e Rede de coautoria.
+  - **Gráficos:** Publicações por ano (`Top: Tudo` por padrão), Autores mais publicados, Termos frequentes, Nuvem de palavras (com exportação em PNG e `.txt` no formato `palavra, numero`) e Periódicos e eventos.
   - **Citações:** os 6 gráficos de impacto descritos acima, incluindo o mapa-múndi interativo na projeção **Equal Earth**.
   - **Análise Avançada:** Dispersão Citações × Ano, Evolução temática por ano, Heatmap Autor × Ano, Lei de Bradford, Lei de Lotka, Coocorrência de palavras-chave e Nuvem comparativa entre períodos.
   - **Rede interativa:** 3 modos (*Coautoria*, *Palavras-chave*, *Instituições*), comunidades automáticas, zoom/pan/arraste livre, busca, vínculo mínimo e slider temporal com Play/Pause.
-  - **Referências:** tabela ordenável com painel de detalhes, resumo, DOI/URL clicável, botão **Abrir PDF (OA)** quando houver acesso aberto, triagem (*Incluir / Talvez / Excluir*), notas e cópia de citação (ABNT, APA, Chicago, IEEE) em 1 clique.
+  - **Referências:** tabela ordenável com coluna **Excluir** (seleção individual ou total para remoção da base), botão **Adicionar Ref.** (também disponível em `1. Fonte de dados` para inclusão individual; arquivos em lote entram em `1. Fonte de dados`), painel de detalhes com botão **Editar** em cada variável (título, autores, ano, local, tipo publicação/evento/acadêmico como TCC/Dissertação/Tese, instituição, país, citações, palavras-chave, DOI, URL, PDF OA, idioma, fonte e resumo), DOI/URL clicável, botão **Abrir PDF (OA)**, triagem (*Incluir / Talvez / Excluir*), notas e cópia de citação (ABNT, APA, Chicago, IEEE) em 1 clique.
 - **Interatividade nativa em todos os gráficos:** hover tooltip com valor exato e `%`, cross-filtering por clique, seletor **Top N**, **Escala log**, **Tela cheia** e **Baixar PNG (150 DPI)**.
 - **KPIs e métricas:** Referências, Autores, Período, Citações, Média cit., Índice h, i10, Média de autores, % de coautoria e Crescimento (CAGR).
 - **Enriquecimento multifonte opcional (10 fontes):** OpenAlex e CrossRef (sempre pré-marcados no seletor), Semantic Scholar (chave gratuita opcional), DataCite, Unpaywall (PDF OA por e-mail), Europe PMC (PubMed), arXiv, DBLP, SciELO (ArticleMeta via PID) e Oasisbr / BDTD (IBICT).
@@ -43,7 +43,7 @@ Aplicativo de desktop (Linux, Windows e macOS) para análise bibliométrica inte
   - **Exportar citações** (ABNT, APA, Chicago, IEEE).
   - **Exportar recorte** limpo (`.bib`, `.ris`, `.csv`, `.xlsx`, incluindo coluna `PDF (OA)`).
   - **Projetos salvos `.sviz`** (`Ctrl+S` / `Ctrl+O`) preservando filtros, triagem, notas, tema e análises de IA (chaves de API nunca são gravadas no projeto).
-- **Importação múltipla e deduplicação:** mescle vários arquivos (`+ Mesclar`) e detecte/mescle duplicatas por DOI ou similaridade de título+ano.
+- **Importação múltipla e deduplicação seletiva:** mescle vários arquivos em lote (`+ Mesclar` em `1. Fonte de dados`) ou adicione itens individuais (`Adicionar Ref.`). Ao clicar em `Deduplicar`, uma pop-up lista os grupos encontrados para que você selecione todos ou apenas os desejados, mesclando preservando a maior quantidade de informações.
 - **Atualização automática:** menu `Ajuda > Atualização` e checagem silenciosa de novas releases e commits em `main`.
 - **Rolagem global fluida** com a rodinha do mouse nas abas `Gráficos`, `Citações`, `Análise Avançada` e na barra lateral.
 - **Tema claro e escuro** alternável no canto superior direito.

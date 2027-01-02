@@ -42,13 +42,14 @@ from .ai_client import (AIConfig, PROVIDERS, fetch_available_models,
                         generate_chart_analysis, load_ai_config,
                         save_ai_config, test_ai_connection)
 from .citations import NOMES_FORMATOS, format_single_reference, formatar_referencias
-from .dedup import deduplicate_references, find_duplicates
+from .countries import _PT_NAMES as COUNTRY_PT_NAMES
+from .dedup import deduplicate_references, find_duplicates, merge_selected_groups
 from .enrich import DEFAULT_SOURCES, ENRICH_SOURCES, enrich_references, get_default_source_keys
 from .exporters import export_references
 from .filters import (anos_disponiveis, aplicar_filtros, doc_types_disponiveis,
                       idiomas_disponiveis, venues_disponiveis)
 from .interactive_charts import InteractiveChartCard
-from .models import TRIAGE_LABELS
+from .models import DOC_TYPE_OPTIONS, Reference, TRIAGE_LABELS
 from .network_view import NetworkCanvas
 from .parsers import load_multiple_references, load_references
 from .pdf_report import generate_pdf_report
@@ -103,6 +104,42 @@ def _hex_to_rgb(h: str):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
+DETAIL_FIELD_SPECS = [
+    ("authors", "Autores", "list_semi"),
+    ("year", "Ano", "int"),
+    ("venue", "Local / Veículo", "text"),
+    ("doc_type", "Pub. / Evento / Acad.", "doc_type"),
+    ("institution", "Instituição", "text"),
+    ("country", "País", "country"),
+    ("citations", "Citações", "int_nonneg"),
+    ("keywords", "Palavras-chave", "list_kw"),
+    ("doi", "DOI", "text"),
+    ("url", "URL", "text"),
+    ("oa_url", "PDF (OA)", "text"),
+    ("language", "Idioma", "language"),
+    ("source_file", "Fonte", "text"),
+]
+
+LANGUAGE_OPTIONS = ("Português", "Inglês", "Espanhol", "Francês", "Alemão", "Italiano")
+
+
+def _split_authors_input(raw: str) -> list[str]:
+    txt = (raw or "").strip()
+    if not txt:
+        return []
+    parts = [p.strip() for p in txt.replace("\n", ";").split(";")]
+    return [p for p in parts if p]
+
+
+def _split_keywords_input(raw: str) -> list[str]:
+    txt = (raw or "").strip()
+    if not txt:
+        return []
+    normalized = txt.replace("\n", ";").replace(",", ";")
+    parts = [p.strip() for p in normalized.split(";")]
+    return [p for p in parts if p]
+
+
 class ScholarVizApp(tk.Tk):
     def __init__(self):
         super().__init__(className="Scholarviz")
@@ -155,6 +192,7 @@ class ScholarVizApp(tk.Tk):
         self._refs = []
         self._filtradas_atuais = []
         self._tree_ref_map = {}      # iid -> Reference
+        self._checked_delete_ids = set()  # id(Reference) marcados na coluna Excluir
         self._selected_ref = None
         self._filtro_job = None
         self._info_export = ""
@@ -176,7 +214,9 @@ class ScholarVizApp(tk.Tk):
         self._chart_widgets = []
         self._cit_widgets = []
         self._adv_widgets = []
+        self._detail_field_widgets = {}  # key -> {"cell": Frame, "lbl": Label, "val": Label, "btn": Button}
         self._col_titles = {
+            "excluir": "Excluir ☐",
             "titulo": "Título",
             "autores": "Autores",
             "ano": "Ano",
@@ -296,6 +336,21 @@ class ScholarVizApp(tk.Tk):
                   background=[("active", primaria_esc), ("pressed", primaria_esc)],
                   foreground=[("active", "#FFFFFF")])
 
+        danger_bg = "#DC2626"
+        danger_act = "#B91C1C"
+        style.configure("Danger.TButton", background=danger_bg, foreground="#FFFFFF",
+                        bordercolor=danger_bg, font=(FONTE, 9, "bold"), padding=(10, 5))
+        style.map("Danger.TButton",
+                  background=[("disabled", card), ("active", danger_act), ("pressed", danger_act)],
+                  foreground=[("disabled", suave), ("active", "#FFFFFF")],
+                  bordercolor=[("disabled", grade)])
+
+        style.configure("Mini.TButton", font=(FONTE, 8), background=painel,
+                        foreground=primaria, bordercolor=grade, padding=(5, 1))
+        style.map("Mini.TButton",
+                  background=[("active", grade), ("disabled", card)],
+                  foreground=[("disabled", suave), ("active", primaria_esc)])
+
         style.configure("TNotebook", background=painel, borderwidth=0)
         style.configure("TNotebook.Tab", font=(FONTE, 9, "bold"),
                         background=painel, foreground=suave, padding=[14, 8],
@@ -391,6 +446,12 @@ class ScholarVizApp(tk.Tk):
                 break
             if hasattr(self, "adv_tab") and w is self.adv_tab:
                 target_canvas = self.canvas_adv
+                break
+            if hasattr(self, "detail_canvas") and w is self.detail_canvas:
+                target_canvas = self.detail_canvas
+                break
+            if hasattr(self, "detail_fields_host") and w is self.detail_fields_host:
+                target_canvas = self.detail_canvas
                 break
             w = getattr(w, "master", None)
 
@@ -605,6 +666,7 @@ class ScholarVizApp(tk.Tk):
         menu_arq.add_command(label="Salvar projeto (.sviz)…", accelerator="Ctrl+S", command=self._salvar_projeto)
         menu_arq.add_separator()
         menu_arq.add_command(label="Adicionar/mesclar arquivos…", command=self._adicionar_arquivos)
+        menu_arq.add_command(label="Adicionar referência manual…", command=self._abrir_adicionar_ref_dialog)
         menu_arq.add_command(label="Exportar recorte (.bib/.ris/.csv/.xlsx)…", command=self._exportar_dataset)
         menu_arq.add_command(label="Exportar relatório PDF…", command=self._exportar_pdf)
         menu_arq.add_separator()
@@ -713,8 +775,17 @@ class ScholarVizApp(tk.Tk):
         for lbl in self._sec_labels.values():
             lbl.configure(bg=cor("card"), fg=cor("texto"))
         self.detail_frame.configure(bg=cor("card"), highlightbackground=cor("grade"))
+        self.table_toolbar.configure(bg=cor("painel"))
+        self.detail_head.configure(bg=cor("card"))
+        self.detail_copy_bar.configure(bg=cor("card"))
         self.detail_title.configure(bg=cor("card"), fg=cor("texto"))
-        self.detail_meta.configure(bg=cor("card"), fg=cor("texto_suave"))
+        self.detail_canvas.configure(bg=cor("card"))
+        self.detail_inner.configure(bg=cor("card"))
+        self.detail_fields_host.configure(bg=cor("card"))
+        for info in self._detail_field_widgets.values():
+            info["cell"].configure(bg=cor("painel"), highlightbackground=cor("grade"))
+            info["lbl"].configure(bg=cor("painel"), fg=cor("texto_suave"))
+            info["val"].configure(bg=cor("painel"), fg=cor("texto"))
         self.detail_abstract.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
         self.detail_notes.configure(bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"))
         if hasattr(self, "update_banner"):
@@ -831,7 +902,7 @@ class ScholarVizApp(tk.Tk):
 
         # Bloco 1: Fonte de dados (sempre expandido ao iniciar)
         c1 = self._novo_card_sidebar(inner, "1. Fonte de dados", expanded=True, section_key="fonte")
-        ttk.Label(c1, text="Um ou mais arquivos (.bib, .ris, .csv, .txt, .xlsx)",
+        ttk.Label(c1, text="Em lote: .bib, .ris, .csv, .txt, .xlsx",
                   style="CardMuted.TLabel").pack(anchor="w")
         ttk.Entry(c1, textvariable=self.input_path).pack(fill="x", pady=(2, 5))
         row_btn1 = ttk.Frame(c1, style="Card.TFrame")
@@ -840,6 +911,8 @@ class ScholarVizApp(tk.Tk):
             side="left", fill="x", expand=True, padx=(0, 4))
         ttk.Button(row_btn1, text="+ Mesclar", command=self._adicionar_arquivos).pack(
             side="left", padx=(0, 0))
+        ttk.Button(c1, text="Adicionar Ref.", style="Secondary.TButton",
+                   command=self._abrir_adicionar_ref_dialog).pack(fill="x", pady=(5, 0))
         row_btn2 = ttk.Frame(c1, style="Card.TFrame")
         row_btn2.pack(fill="x", pady=(5, 6))
         ttk.Button(row_btn2, text="Deduplicar", command=self._abrir_dedup_dialog).pack(
@@ -1167,7 +1240,7 @@ class ScholarVizApp(tk.Tk):
         for title, slug, builder in builders:
             allow_top = slug in {
                 "publicacoes_por_ano", "autores_mais_publicados", "termos_frequentes",
-                "periodicos_e_eventos", "mais_citadas", "rede_de_coautoria",
+                "periodicos_e_eventos", "mais_citadas",
                 "autores_mais_citados", "citacoes_por_ano", "citacoes_por_pais",
                 "termos_mais_citados",
                 "evolucao_tematica", "heatmap_autor_ano", "coocorrencia_palavras",
@@ -1183,7 +1256,7 @@ class ScholarVizApp(tk.Tk):
                 default_n = "Tudo"
             elif slug == "evolucao_tematica":
                 default_n = 6
-            elif slug in ("termos_frequentes", "termos_mais_citados", "rede_de_coautoria", "coocorrencia_palavras"):
+            elif slug in ("termos_frequentes", "termos_mais_citados", "coocorrencia_palavras"):
                 default_n = 15
             else:
                 default_n = 10
@@ -1837,6 +1910,8 @@ class ScholarVizApp(tk.Tk):
             messagebox.showerror("Erro ao abrir projeto", str(exc), parent=self)
             return
         self._refs = proj["references"]
+        self._checked_delete_ids.clear()
+        self._selected_ref = None
         self._source_files = proj["source_files"]
         self.input_path.set("; ".join(self._source_files) if self._source_files else path)
         f = proj["filters"]
@@ -1874,48 +1949,166 @@ class ScholarVizApp(tk.Tk):
             return
         dlg = tk.Toplevel(self)
         dlg.title(f"Duplicatas detectadas ({len(grupos)} grupos)")
-        dlg.geometry("760x480")
+        dlg.geometry("840x560")
+        dlg.minsize(680, 420)
         dlg.configure(bg=cor("painel"))
         dlg.transient(self)
+        dlg.grab_set()
 
         ttk.Label(
             dlg,
             text=f"Foram encontrados {len(grupos)} grupo(s) de possíveis duplicatas. "
-                 "Ao mesclar, os metadados mais completos e a maior contagem de citações são mantidos.",
-            wraplength=720
+                 "Selecione os grupos que deseja mesclar (ou use 'Selecionar tudo'). "
+                 "Ao clicar em Deduplicar, os registros são mesclados preservando a maior quantidade de informações.",
+            wraplength=800,
         ).pack(anchor="w", padx=14, pady=(12, 8))
 
-        frame = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"), highlightthickness=1)
-        frame.pack(fill="both", expand=True, padx=14, pady=(0, 10))
-        txt = tk.Text(frame, wrap="word", font=(FONTE, 9), bg=cor("card"), fg=cor("texto"),
-                      bd=0, padx=12, pady=10)
-        sb = ttk.Scrollbar(frame, orient="vertical", command=txt.yview)
-        txt.configure(yscrollcommand=sb.set)
-        txt.pack(side="left", fill="both", expand=True)
+        group_vars = [tk.BooleanVar(value=False) for _ in grupos]
+        sel_info_var = tk.StringVar()
+
+        top_bar = ttk.Frame(dlg)
+        top_bar.pack(fill="x", padx=14, pady=(0, 8))
+
+        outer = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"), highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        canvas = tk.Canvas(outer, bg=cor("card"), highlightthickness=0)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
-        for gi, g in enumerate(grupos, start=1):
-            txt.insert("end", f"Grupo {gi} · {g['reason']}\n")
-            for idx in g["indices"]:
-                r = self._refs[idx]
-                txt.insert("end", f"  - [{r.year or 's.d.'}] {r.title} ({r.source_file or 'arquivo'})\n")
-            txt.insert("end", "\n")
-        txt.config(state="disabled")
+        inner = tk.Frame(canvas, bg=cor("card"))
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width))
 
-        def _mesclar():
-            cleaned, removed = deduplicate_references(self._refs)
-            self._refs = cleaned
-            self._atualizar_combos_filtros()
-            self._info_export = f" · {removed} duplicata(s) mesclada(s)"
-            dlg.destroy()
-            self._refrescar()
-            messagebox.showinfo("Concluído", f"{removed} registro(s) duplicado(s) mesclado(s).", parent=self)
+        def _on_dedup_wheel(ev):
+            if ev.num == 4:
+                canvas.yview_scroll(-3, "units")
+            elif ev.num == 5:
+                canvas.yview_scroll(3, "units")
+            elif getattr(ev, "delta", 0):
+                canvas.yview_scroll(-int(ev.delta / 120) * 3 if abs(ev.delta) >= 120 else (-1 if ev.delta > 0 else 1), "units")
+
+        canvas.bind("<Enter>", lambda _e: (
+            canvas.bind_all("<MouseWheel>", _on_dedup_wheel),
+            canvas.bind_all("<Button-4>", _on_dedup_wheel),
+            canvas.bind_all("<Button-5>", _on_dedup_wheel),
+        ))
+        canvas.bind("<Leave>", lambda _e: (
+            canvas.unbind_all("<MouseWheel>"),
+            canvas.unbind_all("<Button-4>"),
+            canvas.unbind_all("<Button-5>"),
+            self._vincular_scroll_global(),
+        ))
+
+        def _describe_ref_fields(r) -> str:
+            filled = []
+            if r.authors:
+                filled.append("Autores")
+            if r.venue:
+                filled.append("Local")
+            if r.doc_type:
+                filled.append(r.doc_type)
+            if r.country:
+                filled.append(r.country)
+            if r.citations is not None:
+                filled.append(f"{r.citations} cit.")
+            if r.doi:
+                filled.append("DOI")
+            if r.abstract:
+                filled.append("Resumo")
+            if r.keywords:
+                filled.append(f"{len(r.keywords)} kw")
+            return " · ".join(filled) if filled else "Metadados mínimos"
 
         bar = ttk.Frame(dlg)
         bar.pack(fill="x", padx=14, pady=(0, 12))
-        ttk.Button(bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=(6, 0))
-        ttk.Button(bar, text="Mesclar todas automaticamente", style="Primary.TButton",
-                   command=_mesclar).pack(side="right")
+        btn_dedup = ttk.Button(bar, text="Deduplicar (0)", style="Primary.TButton", state="disabled")
+
+        def _atualizar_contador(*_):
+            n = sum(1 for v in group_vars if v.get())
+            sel_info_var.set(f"{n} de {len(grupos)} grupo(s) selecionado(s)")
+            btn_dedup.config(
+                text=f"Deduplicar ({n})" if n else "Deduplicar",
+                state="normal" if n else "disabled",
+            )
+
+        for gi, (g, var) in enumerate(zip(grupos, group_vars), start=1):
+            var.trace_add("write", _atualizar_contador)
+            card = tk.Frame(inner, bg=cor("painel"), highlightbackground=cor("grade"),
+                            highlightthickness=1, padx=10, pady=8)
+            card.pack(fill="x", padx=10, pady=(8 if gi == 1 else 4, 4))
+
+            hdr = tk.Frame(card, bg=cor("painel"))
+            hdr.pack(fill="x")
+            chk = ttk.Checkbutton(
+                hdr,
+                text=f"Grupo {gi} · {g['reason']} ({len(g['indices'])} registros)",
+                variable=var,
+            )
+            chk.pack(side="left", anchor="w")
+
+            for idx in g["indices"]:
+                r = self._refs[idx]
+                line_title = f"• [{r.year or 's.d.'}] {r.title or '(Sem título)'}"
+                tk.Label(
+                    card, text=line_title, bg=cor("painel"), fg=cor("texto"),
+                    font=(FONTE, 9, "bold"), anchor="w", justify="left", wraplength=740,
+                ).pack(fill="x", padx=(22, 4), pady=(3, 0))
+                meta_txt = f"{_describe_ref_fields(r)}  |  Fonte: {r.source_file or 'arquivo'}"
+                tk.Label(
+                    card, text=meta_txt, bg=cor("painel"), fg=cor("texto_suave"),
+                    font=(FONTE, 8), anchor="w", justify="left", wraplength=740,
+                ).pack(fill="x", padx=(34, 4), pady=(0, 2))
+
+        def _sel_tudo():
+            for v in group_vars:
+                v.set(True)
+
+        def _limpar_sel():
+            for v in group_vars:
+                v.set(False)
+
+        ttk.Button(top_bar, text="Selecionar tudo", command=_sel_tudo).pack(side="left", padx=(0, 6))
+        ttk.Button(top_bar, text="Limpar seleção", command=_limpar_sel).pack(side="left")
+        ttk.Label(top_bar, textvariable=sel_info_var, style="Status.TLabel").pack(side="right")
+
+        def _fechar():
+            self._vincular_scroll_global()
+            dlg.destroy()
+
+        def _mesclar():
+            selecionados = [g for g, v in zip(grupos, group_vars) if v.get()]
+            if not selecionados:
+                return
+            cleaned, removed = merge_selected_groups(self._refs, selecionados)
+            self._refs = cleaned
+            self._checked_delete_ids.clear()
+            self._selected_ref = None
+            self._atualizar_combos_filtros()
+            self._info_export = f" · {removed} duplicata(s) mesclada(s)"
+            _fechar()
+            self._refrescar()
+            messagebox.showinfo(
+                "Concluído",
+                f"{len(selecionados)} grupo(s) mesclado(s): {removed} registro(s) duplicado(s) "
+                "combinado(s) preservando o máximo de informações.",
+                parent=self,
+            )
+
+        btn_dedup.config(command=_mesclar)
+        ttk.Button(bar, text="Cancelar", command=_fechar).pack(side="right", padx=(6, 0))
+        btn_dedup.pack(side="right")
+        dlg.protocol("WM_DELETE_WINDOW", _fechar)
+        dlg.bind("<Escape>", lambda _e: _fechar())
+        # Expõe referências internas para testes automatizados
+        dlg._group_vars = group_vars
+        dlg._btn_dedup = btn_dedup
+        dlg._select_all = _sel_tudo
+        dlg._clear_all = _limpar_sel
+        dlg._merge_action = _mesclar
+        _atualizar_contador()
 
     # ------------------------------------------------------- enriquecimento online
     def _enriquecer_online(self):
@@ -2233,6 +2426,8 @@ class ScholarVizApp(tk.Tk):
     def _on_carregado(self, paths, refs, output, png_count):
         self._source_files = list(paths)
         self._refs = refs
+        self._checked_delete_ids.clear()
+        self._selected_ref = None
         self._last_report_path = output
         self._info_export = " · HTML interativo salvo" + (f" · {png_count} PNGs" if png_count else "")
         self._atualizar_combos_filtros()
@@ -2338,19 +2533,43 @@ class ScholarVizApp(tk.Tk):
     # ----------------------------------------------------- tabela + detalhes
     def _construir_aba_tabela(self, notebook):
         self.tabela_tab = ttk.Frame(notebook)
+
+        # Barra de ações da tabela (seleção para exclusão + adicionar referência individual)
+        self.table_toolbar = tk.Frame(self.tabela_tab, bg=cor("painel"))
+        self.table_toolbar.pack(fill="x", padx=4, pady=(6, 4))
+        ttk.Button(self.table_toolbar, text="Selecionar todas",
+                   command=self._selecionar_todas_para_excluir).pack(side="left", padx=(0, 4))
+        ttk.Button(self.table_toolbar, text="Desmarcar",
+                   command=self._desmarcar_todas_para_excluir).pack(side="left", padx=(0, 6))
+        self.btn_excluir_sel = ttk.Button(
+            self.table_toolbar, text="Excluir selecionadas",
+            style="Danger.TButton", command=self._excluir_refs_selecionadas,
+            state="disabled",
+        )
+        self.btn_excluir_sel.pack(side="left")
+        ttk.Button(
+            self.table_toolbar, text="Adicionar Ref.", style="Secondary.TButton",
+            command=self._abrir_adicionar_ref_dialog,
+        ).pack(side="right")
+
         paned = ttk.Panedwindow(self.tabela_tab, orient="vertical")
         paned.pack(fill="both", expand=True)
 
         top_frame = ttk.Frame(paned)
-        colunas = ("titulo", "autores", "ano", "local", "citacoes", "triagem")
+        colunas = ("excluir", "titulo", "autores", "ano", "local", "citacoes", "triagem")
         self.tree = ttk.Treeview(top_frame, columns=colunas, show="headings")
         for col in colunas:
-            self.tree.heading(col, text=self._col_titles[col],
-                              command=lambda c=col: self._ordenar_tabela(c))
-        self.tree.column("titulo", width=330, minwidth=160)
-        self.tree.column("autores", width=200, minwidth=110)
+            if col == "excluir":
+                self.tree.heading(col, text=self._col_titles[col],
+                                  command=self._alternar_selecao_todas_excluir)
+            else:
+                self.tree.heading(col, text=self._col_titles[col],
+                                  command=lambda c=col: self._ordenar_tabela(c))
+        self.tree.column("excluir", width=74, minwidth=66, anchor="center", stretch=False)
+        self.tree.column("titulo", width=310, minwidth=160)
+        self.tree.column("autores", width=190, minwidth=110)
         self.tree.column("ano", width=60, minwidth=50, anchor="center")
-        self.tree.column("local", width=180, minwidth=110)
+        self.tree.column("local", width=170, minwidth=110)
         self.tree.column("citacoes", width=78, minwidth=62, anchor="center")
         self.tree.column("triagem", width=92, minwidth=74, anchor="center")
         vsb = ttk.Scrollbar(top_frame, orient="vertical", command=self.tree.yview)
@@ -2362,49 +2581,101 @@ class ScholarVizApp(tk.Tk):
         top_frame.rowconfigure(0, weight=1)
         top_frame.columnconfigure(0, weight=1)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Button-1>", self._on_tree_click, add="+")
         self._configurar_tags_tabela()
         self._atualizar_setas_tabela()
         paned.add(top_frame, weight=3)
 
-        # Painel de detalhes da referência selecionada
+        # Painel de detalhes da referência selecionada (com edição por variável)
         self.detail_frame = tk.Frame(paned, bg=cor("card"), highlightbackground=cor("grade"),
                                      highlightthickness=1)
-        head = tk.Frame(self.detail_frame, bg=cor("card"))
-        head.pack(fill="x", padx=12, pady=(8, 2))
+        self.detail_head = tk.Frame(self.detail_frame, bg=cor("card"))
+        self.detail_head.pack(fill="x", padx=12, pady=(8, 4))
         self.detail_title = tk.Label(
-            head, text="Selecione uma referência para ver detalhes, resumo, triagem e citação.",
+            self.detail_head,
+            text="Selecione uma referência para ver detalhes, editar campos, triagem e citação.",
             bg=cor("card"), fg=cor("texto"), font=(FONTE_TITULO, 10, "bold"),
-            anchor="w", justify="left"
+            anchor="w", justify="left", wraplength=540,
         )
         self.detail_title.pack(side="left", fill="x", expand=True)
+        self.btn_edit_title = ttk.Button(
+            self.detail_head, text="Editar", style="Mini.TButton",
+            command=lambda: self._editar_campo_ref("title"), state="disabled",
+        )
+        self.btn_edit_title.pack(side="left", padx=(6, 8))
 
-        copy_bar = tk.Frame(head, bg=cor("card"))
-        copy_bar.pack(side="right")
+        self.detail_copy_bar = tk.Frame(self.detail_head, bg=cor("card"))
+        self.detail_copy_bar.pack(side="right")
         for fmt_key, fmt_name in NOMES_FORMATOS.items():
-            ttk.Button(copy_bar, text=f"Copiar {fmt_name}",
+            ttk.Button(self.detail_copy_bar, text=f"Copiar {fmt_name}",
                        command=lambda k=fmt_key: self._copiar_citacao_unica(k)).pack(side="left", padx=2)
-        self.btn_abrir_doi = ttk.Button(copy_bar, text="Abrir DOI/URL",
+        self.btn_abrir_doi = ttk.Button(self.detail_copy_bar, text="Abrir DOI/URL",
                                         command=self._abrir_link_ref, state="disabled")
         self.btn_abrir_doi.pack(side="left", padx=(6, 0))
-        self.btn_abrir_oa = ttk.Button(copy_bar, text="Abrir PDF (OA)",
+        self.btn_abrir_oa = ttk.Button(self.detail_copy_bar, text="Abrir PDF (OA)",
                                        command=self._abrir_oa_ref, state="disabled")
         self.btn_abrir_oa.pack(side="left", padx=(4, 0))
 
-        self.detail_meta = tk.Label(self.detail_frame, text="", bg=cor("card"),
-                                    fg=cor("texto_suave"), font=(FONTE, 8), anchor="w")
-        self.detail_meta.pack(fill="x", padx=12, pady=(0, 4))
+        # Área rolável com todos os campos editáveis + resumo + triagem/notas
+        dc_wrap = tk.Frame(self.detail_frame, bg=cor("card"))
+        dc_wrap.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+        self.detail_canvas = tk.Canvas(dc_wrap, bg=cor("card"), highlightthickness=0)
+        d_vsb = ttk.Scrollbar(dc_wrap, orient="vertical", command=self.detail_canvas.yview)
+        self.detail_canvas.configure(yscrollcommand=d_vsb.set)
+        self.detail_canvas.pack(side="left", fill="both", expand=True)
+        d_vsb.pack(side="right", fill="y")
 
-        body = ttk.Frame(self.detail_frame, style="Card.TFrame")
-        body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        self.detail_inner = tk.Frame(self.detail_canvas, bg=cor("card"))
+        d_win = self.detail_canvas.create_window((0, 0), window=self.detail_inner, anchor="nw")
+        self.detail_inner.bind("<Configure>", lambda _e: self.detail_canvas.configure(
+            scrollregion=self.detail_canvas.bbox("all")))
+        self.detail_canvas.bind("<Configure>", lambda e: self.detail_canvas.itemconfig(
+            d_win, width=max(e.width, 520)))
+
+        # Grade de campos individuais com botão Editar em cada variável
+        self.detail_fields_host = tk.Frame(self.detail_inner, bg=cor("card"))
+        self.detail_fields_host.pack(fill="x", padx=2, pady=(2, 6))
+        self.detail_fields_host.columnconfigure(0, weight=1, uniform="df")
+        self.detail_fields_host.columnconfigure(1, weight=1, uniform="df")
+        self._detail_field_widgets = {}
+
+        for idx, (fkey, flabel, _ftype) in enumerate(DETAIL_FIELD_SPECS):
+            r_i, c_i = divmod(idx, 2)
+            cell = tk.Frame(self.detail_fields_host, bg=cor("painel"),
+                            highlightbackground=cor("grade"), highlightthickness=1)
+            cell.grid(row=r_i, column=c_i, sticky="ew", padx=(0, 6) if c_i == 0 else (0, 0), pady=2)
+            lbl = tk.Label(cell, text=f"{flabel}:", bg=cor("painel"), fg=cor("texto_suave"),
+                           font=(FONTE, 8, "bold"), anchor="w", width=19)
+            lbl.pack(side="left", padx=(6, 4), pady=3)
+            val = tk.Label(cell, text="-", bg=cor("painel"), fg=cor("texto"),
+                           font=(FONTE, 8), anchor="w", justify="left")
+            val.pack(side="left", fill="x", expand=True, padx=(0, 4), pady=3)
+            btn = ttk.Button(
+                cell, text="Editar", style="Mini.TButton",
+                command=lambda k=fkey: self._editar_campo_ref(k), state="disabled",
+            )
+            btn.pack(side="right", padx=(2, 4), pady=2)
+            self._detail_field_widgets[fkey] = {"cell": cell, "lbl": lbl, "val": val, "btn": btn}
+
+        body = ttk.Frame(self.detail_inner, style="Card.TFrame")
+        body.pack(fill="both", expand=True, padx=2, pady=(2, 4))
         body.columnconfigure(0, weight=3)
         body.columnconfigure(1, weight=2)
         body.rowconfigure(1, weight=1)
 
-        ttk.Label(body, text="Resumo / Abstract", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        abs_head = ttk.Frame(body, style="Card.TFrame")
+        abs_head.grid(row=0, column=0, sticky="ew")
+        ttk.Label(abs_head, text="Resumo / Abstract", style="CardMuted.TLabel").pack(side="left")
+        self.btn_edit_abstract = ttk.Button(
+            abs_head, text="Editar", style="Mini.TButton",
+            command=lambda: self._editar_campo_ref("abstract"), state="disabled",
+        )
+        self.btn_edit_abstract.pack(side="right")
+
         ttk.Label(body, text="Triagem e Notas", style="CardMuted.TLabel").grid(row=0, column=1, sticky="w", padx=(10, 0))
 
         self.detail_abstract = tk.Text(
-            body, height=5, wrap="word", font=(FONTE, 9),
+            body, height=4, wrap="word", font=(FONTE, 9),
             bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
             bd=0, padx=8, pady=6, state="disabled"
         )
@@ -2438,6 +2709,134 @@ class ScholarVizApp(tk.Tk):
             self.tree.tag_configure("tri_talvez", background="#FEF3C7", foreground="#78350F")
             self.tree.tag_configure("tri_excluir", background="#FEE2E2", foreground="#7F1D1D")
 
+    def _on_tree_click(self, event):
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        col_id = self.tree.identify_column(event.x)
+        if col_id != "#1":
+            return
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return
+        ref = self._tree_ref_map.get(iid)
+        if ref is None:
+            return
+        rid = id(ref)
+        if rid in self._checked_delete_ids:
+            self._checked_delete_ids.discard(rid)
+        else:
+            self._checked_delete_ids.add(rid)
+        vals = list(self.tree.item(iid, "values"))
+        if vals:
+            vals[0] = "☑" if rid in self._checked_delete_ids else "☐"
+            self.tree.item(iid, values=vals)
+        self._atualizar_estado_excluir()
+
+    def _alternar_selecao_todas_excluir(self):
+        visiveis = [id(r) for r in self._filtradas_atuais]
+        if not visiveis:
+            return
+        if all(rid in self._checked_delete_ids for rid in visiveis):
+            self._desmarcar_todas_para_excluir()
+        else:
+            self._selecionar_todas_para_excluir()
+
+    def _selecionar_todas_para_excluir(self):
+        for r in self._filtradas_atuais:
+            self._checked_delete_ids.add(id(r))
+        self._sincronizar_checkmarks_tabela()
+
+    def _desmarcar_todas_para_excluir(self):
+        for r in self._filtradas_atuais:
+            self._checked_delete_ids.discard(id(r))
+        self._sincronizar_checkmarks_tabela()
+
+    def _sincronizar_checkmarks_tabela(self):
+        for iid, ref in self._tree_ref_map.items():
+            vals = list(self.tree.item(iid, "values"))
+            if vals:
+                vals[0] = "☑" if id(ref) in self._checked_delete_ids else "☐"
+                self.tree.item(iid, values=vals)
+        self._atualizar_estado_excluir()
+
+    def _atualizar_estado_excluir(self):
+        alive_ids = {id(r) for r in self._refs}
+        self._checked_delete_ids &= alive_ids
+        visiveis = [id(r) for r in self._filtradas_atuais]
+        n = len(self._checked_delete_ids)
+        all_checked = bool(visiveis) and all(rid in self._checked_delete_ids for rid in visiveis)
+        self._col_titles["excluir"] = "Excluir ☑" if all_checked else "Excluir ☐"
+        self.tree.heading("excluir", text=self._col_titles["excluir"])
+        if hasattr(self, "btn_excluir_sel"):
+            self.btn_excluir_sel.config(
+                text=f"Excluir selecionadas ({n})" if n else "Excluir selecionadas",
+                state="normal" if n else "disabled",
+            )
+
+    def _excluir_refs_selecionadas(self, confirmar: bool = True):
+        alive_ids = {id(r) for r in self._refs}
+        alvos = self._checked_delete_ids & alive_ids
+        if not alvos:
+            return
+        n = len(alvos)
+        if confirmar:
+            ok = messagebox.askyesno(
+                "Excluir referências",
+                f"Tem certeza que deseja excluir {n} referência(s) selecionada(s) da base?",
+                parent=self,
+            )
+            if not ok:
+                return
+        self._refs = [r for r in self._refs if id(r) not in alvos]
+        if self._selected_ref is not None and id(self._selected_ref) in alvos:
+            self._limpar_detalhe_ref()
+        self._checked_delete_ids.clear()
+        self._info_export = f" · {n} referência(s) excluída(s)"
+        self._atualizar_combos_filtros()
+        if self._refs:
+            self._refrescar()
+        else:
+            self._filtradas_atuais = []
+            self._atualizar_kpis(compute_stats([]))
+            self._preencher_tabela()
+            self.network_view.set_refs([])
+            self._limpar_detalhe_ref()
+            self._cit_dirty = True
+            self._adv_dirty = True
+            self._mostrar_estado_inicial()
+            self.status.config(text="Base vazia. Adicione ou importe novas referências.")
+
+    def _limpar_detalhe_ref(self):
+        self._selected_ref = None
+        self.detail_title.config(
+            text="Selecione uma referência para ver detalhes, editar campos, triagem e citação."
+        )
+        self.btn_edit_title.config(state="disabled")
+        self.btn_edit_abstract.config(state="disabled")
+        self.btn_abrir_doi.config(state="disabled")
+        self.btn_abrir_oa.config(state="disabled")
+        for info in self._detail_field_widgets.values():
+            info["val"].config(text="-")
+            info["btn"].config(state="disabled")
+        self.detail_abstract.config(state="normal")
+        self.detail_abstract.delete("1.0", "end")
+        self.detail_abstract.config(state="disabled")
+        self.detail_notes.delete("1.0", "end")
+
+    def _formatar_valor_campo(self, ref, fkey: str) -> str:
+        val = getattr(ref, fkey, "")
+        if fkey == "authors":
+            txt = "; ".join(val) if val else ""
+        elif fkey == "keywords":
+            txt = ", ".join(val) if val else ""
+        elif fkey in ("year", "citations"):
+            txt = str(val) if val is not None else ""
+        else:
+            txt = str(val or "")
+        if not txt.strip():
+            return "(vazio)"
+        return txt if len(txt) <= 85 else txt[:82] + "..."
+
     def _on_tree_select(self, _event=None):
         sel = self.tree.selection()
         if not sel:
@@ -2449,32 +2848,355 @@ class ScholarVizApp(tk.Tk):
     def _mostrar_detalhe_ref(self, ref):
         self._selected_ref = ref
         self.detail_title.config(text=ref.title or "(Sem título)")
-        parts = []
-        if ref.authors:
-            parts.append("Autores: " + ", ".join(ref.authors))
-        if ref.year:
-            parts.append(str(ref.year))
-        if ref.venue:
-            parts.append(ref.venue)
-        if ref.doc_type:
-            parts.append(f"[{ref.doc_type}]")
-        if ref.language:
-            parts.append(ref.language)
-        if ref.doi:
-            parts.append(f"DOI: {ref.doi}")
-        if ref.citations is not None:
-            parts.append(f"{ref.citations} citações")
-        self.detail_meta.config(text=" · ".join(parts))
+        self.btn_edit_title.config(state="normal")
+        self.btn_edit_abstract.config(state="normal")
         self.btn_abrir_doi.config(state="normal" if (ref.doi or ref.url) else "disabled")
         self.btn_abrir_oa.config(state="normal" if ref.oa_url else "disabled")
 
+        for fkey, info in self._detail_field_widgets.items():
+            info["val"].config(text=self._formatar_valor_campo(ref, fkey))
+            info["btn"].config(state="normal")
+
         self.detail_abstract.config(state="normal")
         self.detail_abstract.delete("1.0", "end")
-        self.detail_abstract.insert("1.0", ref.abstract or "Resumo não disponível neste arquivo. Use 'Enriquecer ↗' para buscar nas fontes selecionadas.")
+        self.detail_abstract.insert(
+            "1.0",
+            ref.abstract or "Resumo não disponível neste arquivo. Clique em 'Editar' ou use 'Enriquecer ↗'."
+        )
         self.detail_abstract.config(state="disabled")
 
         self.detail_notes.delete("1.0", "end")
         self.detail_notes.insert("1.0", ref.notes or "")
+
+    def _editar_campo_ref(self, fkey: str):
+        ref = self._selected_ref
+        if ref is None:
+            return
+        spec_map = {k: (lbl, ft) for k, lbl, ft in DETAIL_FIELD_SPECS}
+        if fkey == "title":
+            flabel, ftype = "Título", "text"
+        elif fkey == "abstract":
+            flabel, ftype = "Resumo / Abstract", "multiline"
+        elif fkey in spec_map:
+            flabel, ftype = spec_map[fkey]
+        else:
+            return
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Editar {flabel}")
+        dlg.geometry("540x290" if ftype == "multiline" else "500x190")
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+        dlg.grab_set()
+
+        ttk.Label(dlg, text=flabel, style="Secao.TLabel").pack(anchor="w", padx=16, pady=(14, 4))
+        hint = ""
+        if ftype == "list_semi":
+            hint = "Separe múltiplos autores por ponto e vírgula (ex.: Maria Silva; João Souza)."
+        elif ftype == "list_kw":
+            hint = "Separe palavras-chave por ponto e vírgula ou vírgula."
+        elif ftype == "doc_type":
+            hint = "Escolha uma categoria ou digite (ex.: Artigo, Evento, TCC, Dissertação, Tese)."
+        elif ftype == "int":
+            hint = "Informe um ano inteiro (ex.: 2025) ou deixe vazio."
+        elif ftype == "int_nonneg":
+            hint = "Informe um número inteiro >= 0 ou deixe vazio."
+        if hint:
+            ttk.Label(dlg, text=hint, style="Status.TLabel", wraplength=460).pack(
+                anchor="w", padx=16, pady=(0, 6))
+
+        cur_val = getattr(ref, fkey, "")
+        widget_text = None
+        var = tk.StringVar()
+
+        if ftype == "multiline":
+            widget_text = tk.Text(
+                dlg, height=7, wrap="word", font=(FONTE, 9),
+                bg=cor("card"), fg=cor("texto"), insertbackground=cor("texto"),
+                bd=1, relief="solid", padx=8, pady=6,
+            )
+            widget_text.pack(fill="both", expand=True, padx=16, pady=(2, 10))
+            widget_text.insert("1.0", str(cur_val or ""))
+            widget_text.focus_set()
+        elif ftype in ("doc_type", "country", "language"):
+            if ftype == "doc_type":
+                opts = list(DOC_TYPE_OPTIONS)
+            elif ftype == "country":
+                opts = sorted(set(COUNTRY_PT_NAMES.values()))
+            else:
+                opts = list(LANGUAGE_OPTIONS)
+            var.set(str(cur_val or ""))
+            cb = ttk.Combobox(dlg, textvariable=var, values=opts)
+            cb.pack(fill="x", padx=16, pady=(2, 10))
+            cb.focus_set()
+        else:
+            if ftype == "list_semi":
+                var.set("; ".join(cur_val or []))
+            elif ftype == "list_kw":
+                var.set("; ".join(cur_val or []))
+            elif ftype in ("int", "int_nonneg"):
+                var.set("" if cur_val is None else str(cur_val))
+            else:
+                var.set(str(cur_val or ""))
+            ent = ttk.Entry(dlg, textvariable=var)
+            ent.pack(fill="x", padx=16, pady=(2, 10))
+            ent.focus_set()
+            ent.selection_range(0, "end")
+
+        def _salvar(_event=None):
+            if ftype == "multiline":
+                new_val = widget_text.get("1.0", "end").strip()
+            elif ftype == "list_semi":
+                new_val = _split_authors_input(var.get())
+            elif ftype == "list_kw":
+                new_val = _split_keywords_input(var.get())
+            elif ftype in ("int", "int_nonneg"):
+                raw = var.get().strip()
+                if not raw:
+                    new_val = None
+                else:
+                    try:
+                        parsed = int(raw)
+                    except ValueError:
+                        messagebox.showwarning("Valor inválido", f"{flabel} deve ser um número inteiro.", parent=dlg)
+                        return
+                    if ftype == "int_nonneg" and parsed < 0:
+                        messagebox.showwarning("Valor inválido", f"{flabel} não pode ser negativo.", parent=dlg)
+                        return
+                    new_val = parsed
+            else:
+                new_val = var.get().strip()
+
+            setattr(ref, fkey, new_val)
+            self._info_export = f" · '{flabel}' atualizado"
+            dlg.destroy()
+            self._atualizar_combos_filtros()
+            self._refrescar()
+            self._mostrar_detalhe_ref(ref)
+            for iid, item in self._tree_ref_map.items():
+                if item is ref:
+                    self.tree.selection_set(iid)
+                    self.tree.see(iid)
+                    break
+
+        bar = ttk.Frame(dlg)
+        bar.pack(fill="x", padx=16, pady=(0, 12))
+        ttk.Button(bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(bar, text="Salvar", style="Primary.TButton", command=_salvar).pack(side="right")
+        if ftype != "multiline":
+            dlg.bind("<Return>", _salvar)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+
+    # ------------------------------------------------- adicionar referência
+    def _abrir_adicionar_ref_dialog(self):
+        dlg = tk.Toplevel(self)
+        dlg.title("Adicionar referência")
+        dlg.geometry("680x640")
+        dlg.minsize(560, 480)
+        dlg.configure(bg=cor("painel"))
+        dlg.transient(self)
+        dlg.grab_set()
+
+        ttk.Label(
+            dlg,
+            text="Adicione uma referência individual à biblioteca. Para importar em lote, use '1. Fonte de dados'.",
+            wraplength=640,
+        ).pack(anchor="w", padx=16, pady=(12, 8))
+
+        outer = tk.Frame(dlg, bg=cor("card"), highlightbackground=cor("grade"), highlightthickness=1)
+        outer.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        canvas = tk.Canvas(outer, bg=cor("card"), highlightthickness=0)
+        sb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        form = tk.Frame(canvas, bg=cor("card"), padx=14, pady=12)
+        win_id = canvas.create_window((0, 0), window=form, anchor="nw")
+        form.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width))
+        form.columnconfigure(0, weight=1, uniform="af")
+        form.columnconfigure(1, weight=1, uniform="af")
+
+        vars_map = {
+            "title": tk.StringVar(),
+            "authors": tk.StringVar(),
+            "year": tk.StringVar(),
+            "venue": tk.StringVar(),
+            "doc_type": tk.StringVar(value="Artigo"),
+            "institution": tk.StringVar(),
+            "country": tk.StringVar(),
+            "citations": tk.StringVar(),
+            "keywords": tk.StringVar(),
+            "doi": tk.StringVar(),
+            "url": tk.StringVar(),
+            "oa_url": tk.StringVar(),
+            "language": tk.StringVar(value="Português"),
+            "triage": tk.StringVar(value="Sem triagem"),
+        }
+
+        def _add_entry(row, col, label, key, colspan=1, values=None, readonly=False):
+            wrap = tk.Frame(form, bg=cor("card"))
+            wrap.grid(row=row, column=col, columnspan=colspan, sticky="ew",
+                      padx=(0, 8) if (col == 0 and colspan == 1) else (0, 0), pady=(0, 8))
+            ttk.Label(wrap, text=label, style="CardMuted.TLabel").pack(anchor="w")
+            if values is not None:
+                w = ttk.Combobox(wrap, textvariable=vars_map[key], values=values,
+                                 state="readonly" if readonly else "normal")
+            else:
+                w = ttk.Entry(wrap, textvariable=vars_map[key])
+            w.pack(fill="x", pady=(2, 0))
+            return w
+
+        ent_title = _add_entry(0, 0, "Título *", "title", colspan=2)
+        _add_entry(1, 0, "Autores (separe por ';')", "authors", colspan=2)
+        _add_entry(2, 0, "Ano", "year")
+        _add_entry(2, 1, "Citações", "citations")
+        _add_entry(3, 0, "Local / Periódico / Evento", "venue", colspan=2)
+        _add_entry(4, 0, "Publicação / Evento / Acadêmico", "doc_type",
+                   values=list(DOC_TYPE_OPTIONS))
+        _add_entry(4, 1, "País", "country", values=sorted(set(COUNTRY_PT_NAMES.values())))
+        _add_entry(5, 0, "Instituição", "institution")
+        _add_entry(5, 1, "Idioma", "language", values=list(LANGUAGE_OPTIONS))
+        _add_entry(6, 0, "Palavras-chave (separe por ';' ou ',')", "keywords", colspan=2)
+        _add_entry(7, 0, "DOI", "doi")
+        _add_entry(7, 1, "Triagem", "triage",
+                   values=[TRIAGE_LABELS[k] for k in ("", "incluir", "talvez", "excluir")],
+                   readonly=True)
+        _add_entry(8, 0, "URL", "url")
+        _add_entry(8, 1, "PDF (Acesso Aberto)", "oa_url")
+
+        abs_wrap = tk.Frame(form, bg=cor("card"))
+        abs_wrap.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        ttk.Label(abs_wrap, text="Resumo / Abstract", style="CardMuted.TLabel").pack(anchor="w")
+        txt_abs = tk.Text(abs_wrap, height=4, wrap="word", font=(FONTE, 9),
+                          bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
+                          bd=1, relief="solid", padx=6, pady=4)
+        txt_abs.pack(fill="x", pady=(2, 0))
+
+        notes_wrap = tk.Frame(form, bg=cor("card"))
+        notes_wrap.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        ttk.Label(notes_wrap, text="Notas", style="CardMuted.TLabel").pack(anchor="w")
+        txt_notes = tk.Text(notes_wrap, height=2, wrap="word", font=(FONTE, 9),
+                            bg=cor("painel"), fg=cor("texto"), insertbackground=cor("texto"),
+                            bd=1, relief="solid", padx=6, pady=4)
+        txt_notes.pack(fill="x", pady=(2, 0))
+
+        ent_title.focus_set()
+        triage_inv = {v: k for k, v in TRIAGE_LABELS.items()}
+
+        def _criar_ref():
+            titulo = vars_map["title"].get().strip()
+            if not titulo:
+                messagebox.showwarning("Campo obrigatório", "Informe o título da referência.", parent=dlg)
+                ent_title.focus_set()
+                return None
+            year_raw = vars_map["year"].get().strip()
+            year_val = None
+            if year_raw:
+                try:
+                    year_val = int(year_raw)
+                except ValueError:
+                    messagebox.showwarning("Ano inválido", "Informe o ano como número inteiro (ex.: 2025).", parent=dlg)
+                    return None
+            cit_raw = vars_map["citations"].get().strip()
+            cit_val = None
+            if cit_raw:
+                try:
+                    cit_val = int(cit_raw)
+                    if cit_val < 0:
+                        raise ValueError()
+                except ValueError:
+                    messagebox.showwarning("Citações inválidas", "Informe um número inteiro >= 0.", parent=dlg)
+                    return None
+            return Reference(
+                title=titulo,
+                authors=_split_authors_input(vars_map["authors"].get()),
+                year=year_val,
+                venue=vars_map["venue"].get().strip(),
+                institution=vars_map["institution"].get().strip(),
+                country=vars_map["country"].get().strip(),
+                citations=cit_val,
+                keywords=_split_keywords_input(vars_map["keywords"].get()),
+                doi=vars_map["doi"].get().strip(),
+                abstract=txt_abs.get("1.0", "end").strip(),
+                url=vars_map["url"].get().strip(),
+                oa_url=vars_map["oa_url"].get().strip(),
+                doc_type=vars_map["doc_type"].get().strip(),
+                language=vars_map["language"].get().strip(),
+                triage=triage_inv.get(vars_map["triage"].get(), ""),
+                notes=txt_notes.get("1.0", "end").strip(),
+                source_file="Cadastro manual",
+            )
+
+        def _on_add_wheel(ev):
+            if ev.num == 4:
+                canvas.yview_scroll(-3, "units")
+            elif ev.num == 5:
+                canvas.yview_scroll(3, "units")
+            elif getattr(ev, "delta", 0):
+                canvas.yview_scroll(-int(ev.delta / 120) * 3 if abs(ev.delta) >= 120 else (-1 if ev.delta > 0 else 1), "units")
+
+        def _bind_add_wheel(_e):
+            canvas.bind_all("<MouseWheel>", _on_add_wheel)
+            canvas.bind_all("<Button-4>", _on_add_wheel)
+            canvas.bind_all("<Button-5>", _on_add_wheel)
+
+        def _unbind_add_wheel(_e):
+            canvas.unbind_all("<MouseWheel>")
+            canvas.unbind_all("<Button-4>")
+            canvas.unbind_all("<Button-5>")
+            self._vincular_scroll_global()
+
+        canvas.bind("<Enter>", _bind_add_wheel)
+        canvas.bind("<Leave>", _unbind_add_wheel)
+
+        def _fechar_dlg():
+            _unbind_add_wheel(None)
+            dlg.destroy()
+
+        def _salvar(fechar: bool):
+            nova = _criar_ref()
+            if nova is None:
+                return
+            self._refs.append(nova)
+            self._info_export = " · +1 referência manual"
+            self._atualizar_combos_filtros()
+            self._refrescar()
+            self.notebook.select(self.tabela_tab)
+            self._mostrar_detalhe_ref(nova)
+            for iid, item in self._tree_ref_map.items():
+                if item is nova:
+                    self.tree.selection_set(iid)
+                    self.tree.see(iid)
+                    break
+            if fechar:
+                _fechar_dlg()
+            else:
+                for k, v in vars_map.items():
+                    if k == "doc_type":
+                        v.set("Artigo")
+                    elif k == "language":
+                        v.set("Português")
+                    elif k == "triage":
+                        v.set("Sem triagem")
+                    else:
+                        v.set("")
+                txt_abs.delete("1.0", "end")
+                txt_notes.delete("1.0", "end")
+                ent_title.focus_set()
+
+        bar = ttk.Frame(dlg)
+        bar.pack(fill="x", padx=16, pady=(0, 12))
+        ttk.Button(bar, text="Cancelar", command=_fechar_dlg).pack(side="right", padx=(6, 0))
+        ttk.Button(bar, text="Salvar e adicionar outra",
+                   command=lambda: _salvar(False)).pack(side="right", padx=(6, 0))
+        ttk.Button(bar, text="Adicionar Ref.", style="Primary.TButton",
+                   command=lambda: _salvar(True)).pack(side="right")
+        dlg.protocol("WM_DELETE_WINDOW", _fechar_dlg)
+        dlg.bind("<Escape>", lambda _e: _fechar_dlg())
+        dlg._vars = vars_map
+        dlg._save_ref = _salvar
 
     def _definir_triagem(self, valor: str):
         if self._selected_ref is None:
@@ -2511,9 +3233,15 @@ class ScholarVizApp(tk.Tk):
     def _atualizar_setas_tabela(self):
         seta = " ▼" if self._sort_rev else " ▲"
         for col, titulo in self._col_titles.items():
-            self.tree.heading(col, text=f"{titulo}{seta}" if col == self._sort_col else titulo)
+            if col == "excluir":
+                self.tree.heading(col, text=titulo)
+            else:
+                self.tree.heading(col, text=f"{titulo}{seta}" if col == self._sort_col else titulo)
 
     def _ordenar_tabela(self, col: str):
+        if col == "excluir":
+            self._alternar_selecao_todas_excluir()
+            return
         if self._sort_col == col:
             self._sort_rev = not self._sort_rev
         else:
@@ -2546,12 +3274,14 @@ class ScholarVizApp(tk.Tk):
                 tags = (f"tri_{r.triage}",)
             elif idx % 2:
                 tags = ("par",)
+            marcado = "☑" if id(r) in self._checked_delete_ids else "☐"
             iid = self.tree.insert("", "end", values=(
-                r.title, ", ".join(r.authors), r.year or "", r.venue,
+                marcado, r.title, ", ".join(r.authors), r.year or "", r.venue,
                 r.citations if r.citations is not None else "",
                 TRIAGE_LABELS.get(r.triage, ""),
             ), tags=tags)
             self._tree_ref_map[iid] = r
+        self._atualizar_estado_excluir()
 
     def _mostrar_estado_inicial(self):
         for w in self._chart_widgets:

@@ -84,14 +84,61 @@ def find_duplicates(refs: list, threshold: float = 0.90) -> list:
     return result
 
 
+def _norm_key(text: str) -> str:
+    txt = unicodedata.normalize("NFD", text or "")
+    txt = "".join(c for c in txt if unicodedata.category(c) != "Mn").lower()
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _pick_richer_text(a: str, b: str) -> str:
+    sa, sb = (a or "").strip(), (b or "").strip()
+    if not sa:
+        return sb
+    if not sb:
+        return sa
+    return sa if len(sa) >= len(sb) else sb
+
+
+def _pick_doc_type(a: str, b: str) -> str:
+    sa, sb = (a or "").strip(), (b or "").strip()
+    if not sa:
+        return sb
+    if not sb:
+        return sa
+    if sa.lower() == "outro" and sb.lower() != "outro":
+        return sb
+    return sa
+
+
+def _merge_authors(primary_authors: list, secondary_authors: list) -> list:
+    """Combina autores preservando a lista mais completa e evitando duplicatas."""
+    merged = []
+    seen = {}
+    for author in list(primary_authors or []) + list(secondary_authors or []):
+        name = (author or "").strip()
+        if not name:
+            continue
+        key = _norm_key(name)
+        if key in seen:
+            idx = seen[key]
+            if len(name) > len(merged[idx]):
+                merged[idx] = name
+            continue
+        seen[key] = len(merged)
+        merged.append(name)
+    return merged
+
+
 def merge_two_references(primary: Reference, secondary: Reference) -> Reference:
     """Mescla dois registros mantendo os metadados mais completos e maior contagem de citações."""
-    kw_seen = {k.lower() for k in primary.keywords}
-    keywords = list(primary.keywords)
+    kw_seen = {_norm_key(k) for k in primary.keywords if (k or "").strip()}
+    keywords = [k for k in primary.keywords if (k or "").strip()]
     for k in secondary.keywords:
-        if k.lower() not in kw_seen:
-            keywords.append(k)
-            kw_seen.add(k.lower())
+        ks = (k or "").strip()
+        kn = _norm_key(ks)
+        if ks and kn not in kw_seen:
+            keywords.append(ks)
+            kw_seen.add(kn)
 
     citations = primary.citations
     if secondary.citations is not None:
@@ -105,34 +152,37 @@ def merge_two_references(primary: Reference, secondary: Reference) -> Reference:
     notes_merged = "\n".join(dict.fromkeys(notes_parts))
 
     return Reference(
-        title=primary.title if len(primary.title) >= len(secondary.title) else secondary.title,
-        authors=primary.authors if len(primary.authors) >= len(secondary.authors) else secondary.authors,
+        title=_pick_richer_text(primary.title, secondary.title),
+        authors=_merge_authors(primary.authors, secondary.authors),
         year=primary.year or secondary.year,
-        venue=primary.venue or secondary.venue,
-        institution=primary.institution or secondary.institution,
+        venue=_pick_richer_text(primary.venue, secondary.venue),
+        institution=_pick_richer_text(primary.institution, secondary.institution),
+        country=_pick_richer_text(primary.country, secondary.country),
         citations=citations,
         keywords=keywords,
-        doi=primary.doi or secondary.doi,
-        abstract=primary.abstract if len(primary.abstract) >= len(secondary.abstract) else secondary.abstract,
-        url=primary.url or secondary.url,
-        doc_type=primary.doc_type or secondary.doc_type,
-        language=primary.language or secondary.language,
+        doi=(primary.doi or secondary.doi or "").strip(),
+        abstract=_pick_richer_text(primary.abstract, secondary.abstract),
+        url=_pick_richer_text(primary.url, secondary.url),
+        oa_url=_pick_richer_text(primary.oa_url, secondary.oa_url),
+        doc_type=_pick_doc_type(primary.doc_type, secondary.doc_type),
+        language=_pick_richer_text(primary.language, secondary.language),
         triage=primary.triage or secondary.triage,
         notes=notes_merged,
         source_file=source_merged,
     )
 
 
-def deduplicate_references(refs: list, threshold: float = 0.90) -> tuple[list, int]:
-    """Mescla todas as duplicatas encontradas. Retorna (lista_limpa, removidas)."""
-    groups = find_duplicates(refs, threshold=threshold)
+def merge_selected_groups(refs: list, groups: list) -> tuple[list, int]:
+    """Mescla apenas os grupos de duplicatas selecionados. Retorna (lista_limpa, removidas)."""
     if not groups:
         return list(refs), 0
 
     to_skip = set()
     replacements = {}
     for g in groups:
-        idxs = sorted(g["indices"])
+        idxs = sorted({i for i in g.get("indices", []) if 0 <= i < len(refs)})
+        if len(idxs) < 2:
+            continue
         merged = refs[idxs[0]]
         for idx in idxs[1:]:
             merged = merge_two_references(merged, refs[idx])
@@ -145,3 +195,9 @@ def deduplicate_references(refs: list, threshold: float = 0.90) -> tuple[list, i
             continue
         cleaned.append(replacements.get(i, r))
     return cleaned, len(to_skip)
+
+
+def deduplicate_references(refs: list, threshold: float = 0.90) -> tuple[list, int]:
+    """Mescla todas as duplicatas encontradas. Retorna (lista_limpa, removidas)."""
+    groups = find_duplicates(refs, threshold=threshold)
+    return merge_selected_groups(refs, groups)
