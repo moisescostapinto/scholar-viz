@@ -15,6 +15,8 @@ Recursos:
 - Tabela de referências com ordenação clicável por coluna
 - Exportação de referências formatadas (ABNT, APA, Chicago, IEEE)
 """
+import io
+import math
 import os
 import subprocess
 import sys
@@ -37,10 +39,16 @@ from .visualize import (CHART_BUILDERS, compute_stats, cor,
 import matplotlib.pyplot as plt  # backend Agg já definido pelo visualize
 
 try:
-    from PIL import Image, ImageDraw, ImageTk
+    from PIL import Image, ImageDraw
     _HAS_PIL = True
 except ImportError:
     _HAS_PIL = False
+
+try:
+    from PIL import ImageTk
+    _HAS_IMAGETK = True
+except ImportError:
+    _HAS_IMAGETK = False
 
 FONTE_TITULO = "Plus Jakarta Sans" if sys.platform != "win32" else "Segoe UI"
 FONTE = "DM Sans" if sys.platform != "win32" else "Segoe UI"
@@ -58,6 +66,15 @@ def _asset_path(*parts: str) -> str:
 def _norm_sort(texto: str) -> str:
     decomposed = unicodedata.normalize("NFKD", texto or "")
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+def _pil_to_photoimage(img):
+    """Converte PIL.Image em PhotoImage sem depender obrigatoriamente de ImageTk."""
+    if _HAS_IMAGETK:
+        return ImageTk.PhotoImage(img)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return tk.PhotoImage(data=buf.getvalue())
 
 
 def _hex_to_rgb(h: str):
@@ -79,6 +96,9 @@ class ScholarVizApp(tk.Tk):
         self._header_logo_ref = None
         self._empty_logo_ref = None
         self._header_bg_ref = None
+        self._tema_icon_light = None
+        self._tema_icon_dark = None
+        self._tema_tooltip = None
 
         self.input_path = tk.StringVar()
         self.output_path = tk.StringVar()
@@ -145,8 +165,12 @@ class ScholarVizApp(tk.Tk):
             if _HAS_PIL:
                 im = Image.open(path).convert("RGBA")
                 im = im.resize((size, size), Image.Resampling.LANCZOS)
-                return ImageTk.PhotoImage(im)
-            return tk.PhotoImage(file=path)
+                return _pil_to_photoimage(im)
+            photo = tk.PhotoImage(file=path)
+            if photo.width() > size * 1.5:
+                fator = max(1, round(photo.width() / size))
+                photo = photo.subsample(fator, fator)
+            return photo
         except (tk.TclError, OSError):
             return None
 
@@ -261,36 +285,138 @@ class ScholarVizApp(tk.Tk):
         self._construir_menu()
         self.bind("<Control-n>", lambda e: self._nova_janela())
 
+    def _criar_icone_tema(self, modo_escuro: bool, size: int = 22):
+        """Gera ícones vetoriais nítidos (lua/sol) via PIL com supersampling."""
+        if not _HAS_PIL:
+            return None
+        scale = 4
+        s = size * scale
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        cx = cy = s / 2.0
+
+        if modo_escuro:
+            # Sol (quando em modo escuro, clicar volta ao modo claro)
+            cor_sol = (253, 224, 71, 255)  # âmbar claro #FDE047
+            r = s * 0.22
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=cor_sol)
+            r_in = s * 0.31
+            r_out = s * 0.44
+            esp = max(2, int(s * 0.068))
+            for i in range(8):
+                ang = i * (math.pi / 4.0)
+                x1 = cx + math.cos(ang) * r_in
+                y1 = cy + math.sin(ang) * r_in
+                x2 = cx + math.cos(ang) * r_out
+                y2 = cy + math.sin(ang) * r_out
+                d.line((x1, y1, x2, y2), fill=cor_sol, width=esp)
+                cap = esp / 2.0
+                d.ellipse((x1 - cap, y1 - cap, x1 + cap, y1 + cap), fill=cor_sol)
+                d.ellipse((x2 - cap, y2 - cap, x2 + cap, y2 + cap), fill=cor_sol)
+        else:
+            # Lua crescente (quando em modo claro, clicar ativa o modo escuro)
+            cor_lua = (248, 250, 252, 255)  # branco gelo #F8FAFC
+            mask = Image.new("L", (s, s), 0)
+            md = ImageDraw.Draw(mask)
+            r_ext = s * 0.36
+            md.ellipse((cx - r_ext, cy - r_ext, cx + r_ext, cy + r_ext), fill=255)
+            # Recorte deslocado para formar a lua crescente
+            r_cut = s * 0.31
+            ox = cx + s * 0.17
+            oy = cy - s * 0.13
+            md.ellipse((ox - r_cut, oy - r_cut, ox + r_cut, oy + r_cut), fill=0)
+            camada = Image.new("RGBA", (s, s), cor_lua)
+            img.paste(camada, (0, 0), mask)
+
+        img = img.resize((size, size), Image.Resampling.LANCZOS)
+        return _pil_to_photoimage(img)
+
+    def _atualizar_botao_tema(self):
+        icon = self._tema_icon_dark if self.escuro else self._tema_icon_light
+        if icon is not None:
+            self.btn_tema.config(image=icon, text="", width=40, height=40)
+        else:
+            self.btn_tema.config(image="", text="☀" if self.escuro else "☾",
+                                 font=(FONTE, 13, "bold"), width=3, height=1)
+
+    def _mostrar_tooltip_tema(self, _event=None):
+        self._esconder_tooltip_tema()
+        texto = "Mudar para modo claro" if self.escuro else "Mudar para modo escuro"
+        tip = tk.Toplevel(self)
+        tip.wm_overrideredirect(True)
+        tip.attributes("-topmost", True)
+        lbl = tk.Label(
+            tip, text=texto, bg="#0F172A", fg="#F8FAFC",
+            font=(FONTE, 8, "bold"), padx=8, pady=4,
+            relief="solid", bd=1, highlightbackground="#60A5FA"
+        )
+        lbl.pack()
+        tip.update_idletasks()
+        bx = self.btn_tema.winfo_rootx() + self.btn_tema.winfo_width() - tip.winfo_reqwidth()
+        by = self.btn_tema.winfo_rooty() + self.btn_tema.winfo_height() + 6
+        tip.wm_geometry(f"+{bx}+{by}")
+        self._tema_tooltip = tip
+
+    def _esconder_tooltip_tema(self, _event=None):
+        if self._tema_tooltip is not None:
+            try:
+                self._tema_tooltip.destroy()
+            except tk.TclError:
+                pass
+            self._tema_tooltip = None
+
+    def _retangulo_arredondado_canvas(self, canvas, x1, y1, x2, y2, r=8, **kwargs):
+        pts = [
+            x1 + r, y1,
+            x2 - r, y1,
+            x2, y1,
+            x2, y1 + r,
+            x2, y2 - r,
+            x2, y2,
+            x2 - r, y2,
+            x1 + r, y2,
+            x1, y2,
+            x1, y2 - r,
+            x1, y1 + r,
+            x1, y1,
+        ]
+        return canvas.create_polygon(pts, smooth=True, **kwargs)
+
     def _construir_header(self):
         self.header_canvas = tk.Canvas(
-            self, height=70, highlightthickness=0, bd=0, bg=cor("cabecalho_inicio")
+            self, height=86, highlightthickness=0, bd=0, bg=cor("cabecalho_inicio")
         )
         self.header_canvas.pack(side="top", fill="x")
         self._header_logo_ref = self._carregar_png_redimensionado(
-            _asset_path("brand", "scholar-viz-simbolo-branco.png"), 38
+            _asset_path("brand", "scholar-viz-simbolo-branco.png"), 44
         )
+        self._tema_icon_light = self._criar_icone_tema(modo_escuro=False, size=22)
+        self._tema_icon_dark = self._criar_icone_tema(modo_escuro=True, size=22)
         self.btn_tema = tk.Button(
             self.header_canvas,
-            text="Modo claro" if self.escuro else "Modo escuro",
             command=self.alternar_tema,
-            bg="#1E40AF",
+            bg="#1E3A8A",
             fg="#FFFFFF",
-            activebackground="#3B47E0",
+            activebackground="#2563EB",
             activeforeground="#FFFFFF",
             highlightbackground="#93C5FD",
             highlightthickness=1,
+            relief="flat",
             bd=0,
-            padx=14,
-            pady=6,
-            font=(FONTE, 9, "bold"),
+            padx=0,
+            pady=0,
             cursor="hand2",
         )
+        self._atualizar_botao_tema()
+        self.btn_tema.bind("<Enter>", self._mostrar_tooltip_tema)
+        self.btn_tema.bind("<Leave>", self._esconder_tooltip_tema)
+        self.btn_tema.bind("<ButtonPress>", self._esconder_tooltip_tema)
         self.header_canvas.bind("<Configure>", self._desenhar_header)
 
     def _desenhar_header(self, event=None):
         c = self.header_canvas
         w = max(event.width if event else c.winfo_width(), 900)
-        h = 70
+        h = 86
         c.delete("all")
 
         # Gradiente horizontal oficial Cobalto -> Índigo
@@ -306,7 +432,7 @@ class ScholarVizApp(tk.Tk):
                 g = int(g1 + (g2 - g1) * t)
                 b = int(b1 + (b2 - b1) * t)
                 draw.line([(x, 0), (x, h)], fill=(r, g, b))
-            self._header_bg_ref = ImageTk.PhotoImage(grad)
+            self._header_bg_ref = _pil_to_photoimage(grad)
             c.create_image(0, 0, anchor="nw", image=self._header_bg_ref)
         else:
             c.configure(bg=cor("cabecalho_inicio"))
@@ -314,29 +440,42 @@ class ScholarVizApp(tk.Tk):
         tx = 20
         if self._header_logo_ref is not None:
             c.create_image(20, h // 2, anchor="w", image=self._header_logo_ref)
-            tx = 68
+            tx = 74
 
-        t1 = c.create_text(tx, 27, anchor="w", text="Scholar", fill="#FFFFFF",
+        t1 = c.create_text(tx, 25, anchor="w", text="Scholar", fill="#FFFFFF",
                            font=(FONTE_TITULO, 19, "bold"))
         bbox = c.bbox(t1)
         x_viz = (bbox[2] + 5) if bbox else (tx + 96)
-        t2 = c.create_text(x_viz, 27, anchor="w", text="Viz", fill="#BAE6FD",
+        t2 = c.create_text(x_viz, 25, anchor="w", text="Viz", fill="#BAE6FD",
                            font=(FONTE_TITULO, 19))
         b2 = c.bbox(t2)
         px = (b2[2] + 12) if b2 else (x_viz + 48)
         pill_txt = f"BETA · v{__version__}"
-        pt = c.create_text(px + 9, 27, anchor="w", text=pill_txt, fill="#E0E7FF",
+        pt = c.create_text(px + 9, 25, anchor="w", text=pill_txt, fill="#E0E7FF",
                            font=(FONTE, 8, "bold"))
         pb = c.bbox(pt)
         if pb:
-            pr = c.create_rectangle(pb[0] - 8, pb[1] - 3, pb[2] + 8, pb[3] + 3,
-                                    fill="#312E81", outline="#93C5FD", width=1)
+            pr = self._retangulo_arredondado_canvas(
+                c, pb[0] - 8, pb[1] - 3, pb[2] + 8, pb[3] + 3, r=6,
+                fill="#312E81", outline="#93C5FD", width=1
+            )
             c.tag_lower(pr, pt)
 
-        c.create_text(tx, 50, anchor="w",
-                      text="Visualizações bibliográficas, coautoria e citações offline",
-                      fill="#DBEAFE", font=(FONTE, 9))
-        c.create_window(w - 18, h // 2, anchor="e", window=self.btn_tema)
+        # Lema com marcador azul escuro para leitura nítida
+        lema = c.create_text(
+            tx + 10, 60, anchor="w",
+            text="Visualizações bibliográficas, coautoria e citações offline",
+            fill="#FFFFFF", font=(FONTE, 9, "bold")
+        )
+        lb = c.bbox(lema)
+        if lb:
+            marcador = self._retangulo_arredondado_canvas(
+                c, lb[0] - 10, lb[1] - 4, lb[2] + 10, lb[3] + 4, r=7,
+                fill="#0F296E", outline="#60A5FA", width=1
+            )
+            c.tag_lower(marcador, lema)
+
+        c.create_window(w - 20, h // 2, anchor="e", window=self.btn_tema)
 
     # ------------------------------------------------------------------ menu
     def _construir_menu(self):
@@ -377,7 +516,8 @@ class ScholarVizApp(tk.Tk):
     def _aplicar_tema(self):
         """Reaplica cores claro/escuro preservando aba ativa, scroll e filtros."""
         self._configurar_estilo()
-        self.btn_tema.config(text="Modo claro" if self.escuro else "Modo escuro")
+        self._atualizar_botao_tema()
+        self._esconder_tooltip_tema()
         self._desenhar_header()
         self.sidebar_canvas.configure(bg=cor("painel"))
         self.canvas_graficos.configure(bg=cor("painel"))
