@@ -76,6 +76,9 @@ def parse_bibtex(path: str) -> list:
             authors=_split_bibtex_authors(_entry_get(entry, "author")),
             year=_parse_year(_entry_get(entry, "year")),
             venue=_clean(_entry_get(entry, "journal") or _entry_get(entry, "booktitle")),
+            institution=_clean(_entry_get(entry, "institution")
+                               or _entry_get(entry, "organization")
+                               or _entry_get(entry, "school")),
             keywords=_split_keywords(_entry_get(entry, "keywords")),
         ))
     return refs
@@ -92,6 +95,7 @@ def parse_ris(path: str) -> list:
             authors=[_norm_name(a) for a in entry.get("author", [])],
             year=_parse_year(year),
             venue=_clean(entry.get("secondary_title") or entry.get("journal_name") or ""),
+            institution=_clean(entry.get("institution", "")),
             keywords=_split_keywords(entry.get("keywords", [])),
         ))
     return refs
@@ -104,6 +108,8 @@ _COLUMN_ALIASES = {
     "year": {"year", "ano"},
     "venue": {"venue", "publication", "journal", "periodico", "local", "conference"},
     "citations": {"citations", "citacoes", "cited by", "num_citations"},
+    "institution": {"institution", "instituicao", "organization", "organizacao",
+                    "university", "universidade"},
     "keywords": {"keywords", "palavras-chave", "topicos"},
 }
 
@@ -138,6 +144,7 @@ def parse_csv(path: str) -> list:
                 authors=authors,
                 year=_parse_year(get("year")),
                 venue=_clean(get("venue")),
+                institution=_clean(get("institution")),
                 citations=_parse_citations(get("citations")),
                 keywords=_split_keywords(get("keywords")),
             ))

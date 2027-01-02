@@ -68,8 +68,8 @@ pip install -r requirements.txt
 ### Ubuntu / Debian (pacote .deb — recomendado)
 
 ```bash
-# Baixe o arquivo scholar-viz_1.2.0_all.deb e instale:
-sudo apt install ./scholar-viz_1.2.0_all.deb
+# Baixe o arquivo scholar-viz_1.3.0_all.deb e instale:
+sudo apt install ./scholar-viz_1.3.0_all.deb
 
 # Execute a interface gráfica (ou use com argumentos, equivalente ao CLI):
 scholar-viz
@@ -141,23 +141,40 @@ equivale ao `scholar-viz-cli`):
 
 ```bash
 bash packaging/build-deb.sh
-# gera dist-deb/scholar-viz_1.2.0_all.deb
+# gera dist-deb/scholar-viz_1.3.0_all.deb
 ```
 
 O pacote embute as bibliotecas `bibtexparser` e `rispy` (pasta `vendor/`) e
 declara as demais dependências via apt. Para instalar no próprio Ubuntu:
 
 ```bash
-sudo apt install ./dist-deb/scholar-viz_1.2.0_all.deb
+sudo apt install ./dist-deb/scholar-viz_1.3.0_all.deb
+```
+
+## Filtros por categoria
+
+A barra de filtros no topo da janela permite refinar a visualização **em tempo
+real** (cartões, gráficos e tabela são atualizados): trecho de **título**,
+**autor**, **instituição**, **ano** (lista suspensa) e **veículo**
+periódico/evento. A busca ignora maiúsculas e acentos ("joao" encontra "João").
+O botão **Limpar** remove todos os filtros. Os filtros da janela afetam apenas a
+visualização; os artefatos HTML/PNG são gerados com a biblioteca completa.
+
+No CLI, os mesmos filtros estão disponíveis como opções (nesse caso os
+artefatos gerados já consideram o subconjunto filtrado):
+
+```bash
+python cli.py biblioteca.csv --autor "maria" --ano 2022
+python cli.py biblioteca.bib --instituicao "universidade de são paulo" --png-dir graficos/
 ```
 
 ## Formatos aceitos
 
 | Formato | Extensão | Observações |
 |---|---|---|
-| BibTeX | `.bib` | Campos usados: `title`, `author`, `year`, `journal`/`booktitle`, `keywords` |
+| BibTeX | `.bib` | Campos usados: `title`, `author`, `year`, `journal`/`booktitle`, `institution`/`organization`/`school`, `keywords` |
 | RIS | `.ris` | Campos usados: `TI`, `AU`, `PY`, `JO`/`T2`, `KW` |
-| CSV | `.csv` | Colunas reconhecidas: título, autores, ano, local/publicação, citações |
+| CSV | `.csv` | Colunas reconhecidas: título, autores, ano, local/publicação, **instituição**, citações |
 
 No CSV, os nomes das colunas são detectados automaticamente (inclusive em português: `Título`, `Autores`, `Ano`, `Local`, `Citações`).
 
@@ -181,6 +198,7 @@ scholar-viz/
 ├── scholar_viz/
 │   ├── models.py        # Modelo de dados (Reference)
 │   ├── parsers.py       # Parsers BibTeX, RIS e CSV
+│   ├── filters.py       # Filtros por categoria (título, autor, instituição, ano, veículo)
 │   ├── visualize.py     # Gráficos (matplotlib + networkx) e exportação PNG
 │   ├── report.py        # Geração do relatório HTML
 │   └── gui.py           # Interface gráfica moderna (resultados na janela)

@@ -3,11 +3,13 @@
 Uso:
     python cli.py bibliografia.bib -o relatorio.html
     python cli.py bibliografia.csv --png-dir graficos/
+    python cli.py biblioteca.csv --autor "maria" --ano 2022
 """
 import argparse
 import os
 import sys
 
+from scholar_viz.filters import aplicar_filtros
 from scholar_viz.parsers import load_references
 from scholar_viz.report import generate_report
 from scholar_viz.visualize import export_charts_png
@@ -24,16 +26,28 @@ def main() -> int:
                              "(padrão: <nome>_relatorio.html junto ao arquivo de entrada)")
     parser.add_argument("--png-dir", metavar="PASTA",
                         help="Também exporta cada gráfico como arquivo PNG individual nesta pasta")
+    parser.add_argument("--titulo", help="Filtrar por trecho do título")
+    parser.add_argument("--autor", help="Filtrar por nome de autor")
+    parser.add_argument("--instituicao", help="Filtrar por instituição")
+    parser.add_argument("--ano", type=int, help="Filtrar por ano exato")
+    parser.add_argument("--veiculo", help="Filtrar por periódico/evento (nome exato)")
     args = parser.parse_args()
 
     output = args.saida or os.path.splitext(args.entrada)[0] + "_relatorio.html"
     try:
         refs = load_references(args.entrada)
-        generate_report(refs, output, source_name=os.path.basename(args.entrada))
-        print(f"{len(refs)} referências processadas.")
+        filtradas = aplicar_filtros(
+            refs, titulo=args.titulo, autor=args.autor,
+            instituicao=args.instituicao, ano=args.ano, venue=args.veiculo)
+        if not filtradas:
+            print("Erro: nenhuma referência corresponde aos filtros.", file=sys.stderr)
+            return 1
+        generate_report(filtradas, output, source_name=os.path.basename(args.entrada))
+        print(f"{len(filtradas)} de {len(refs)} referências "
+              f"({'filtros aplicados' if filtradas != refs else 'sem filtros'}).")
         print(f"Relatório gerado: {os.path.abspath(output)}")
         if args.png_dir:
-            saved = export_charts_png(refs, args.png_dir)
+            saved = export_charts_png(filtradas, args.png_dir)
             print(f"{len(saved)} gráficos exportados em PNG para: {os.path.abspath(args.png_dir)}")
             for path in saved:
                 print(f"  - {os.path.basename(path)}")

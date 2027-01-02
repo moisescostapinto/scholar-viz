@@ -18,7 +18,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="1.2.0"
+VERSION="1.3.0"
 STAGING="build-deb/scholar-viz"
 OUT_DIR="dist-deb"
 DEB="$OUT_DIR/scholar-viz_${VERSION}_all.deb"
