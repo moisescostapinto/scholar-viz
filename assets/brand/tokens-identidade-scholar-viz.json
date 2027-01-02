@@ -1,0 +1,105 @@
+{
+  "brand": {
+    "name": "Scholar Viz",
+    "tagline": "Visualização bibliográfica offline para pesquisadores",
+    "subtitle_lockup": "VISUALIZAÇÃO BIBLIOGRÁFICA",
+    "version_ref": "1.6.0",
+    "repository": "https://github.com/moisescostapinto/scholar-viz",
+    "license": "MIT"
+  },
+  "colors": {
+    "brand": {
+      "cobalt_primary": "#1D4ED8",
+      "cobalt_hover": "#1E40AF",
+      "indigo_secondary": "#5B46E8",
+      "cyan_data": "#0EA5E9",
+      "sky_glow": "#38BDF8",
+      "amber_citation_light": "#D97706",
+      "amber_citation_dark": "#F59E0B"
+    },
+    "light_theme": {
+      "primaria": "#1D4ED8",
+      "primaria_escuro": "#1E40AF",
+      "secundaria": "#5B46E8",
+      "destaque": "#0EA5E9",
+      "alerta_citacao": "#D97706",
+      "painel": "#F4F6FA",
+      "card": "#FFFFFF",
+      "grade": "#DCE3EE",
+      "texto": "#0F172A",
+      "texto_suave": "#475569"
+    },
+    "dark_theme": {
+      "primaria": "#3B82F6",
+      "primaria_escuro": "#1D4ED8",
+      "secundaria": "#818CF8",
+      "destaque": "#38BDF8",
+      "alerta_citacao": "#F59E0B",
+      "painel": "#0B1221",
+      "card": "#131D31",
+      "grade": "#24324D",
+      "texto": "#F1F5F9",
+      "texto_suave": "#94A3B8"
+    },
+    "chart_categorical_sequence": [
+      "#1D4ED8",
+      "#0EA5E9",
+      "#5B46E8",
+      "#0D9488",
+      "#D97706",
+      "#64748B"
+    ],
+    "header_gradient_css": "linear-gradient(135deg, #1D4ED8 0%, #3B47E0 56%, #5B46E8 100%)"
+  },
+  "typography": {
+    "display_wordmark": {
+      "family": "Plus Jakarta Sans",
+      "fallbacks": [
+        "DM Sans",
+        "Segoe UI",
+        "DejaVu Sans",
+        "sans-serif"
+      ],
+      "scholar_weight": 800,
+      "viz_weight": 600,
+      "tracking": "-0.025em"
+    },
+    "ui_body": {
+      "family": "DM Sans",
+      "fallbacks": [
+        "Segoe UI",
+        "DejaVu Sans",
+        "sans-serif"
+      ],
+      "weights": [
+        400,
+        500,
+        600,
+        700
+      ]
+    },
+    "code_cli_data": {
+      "family": "Ubuntu Mono",
+      "fallbacks": [
+        "JetBrains Mono",
+        "DejaVu Sans Mono",
+        "monospace"
+      ],
+      "weights": [
+        400,
+        700
+      ]
+    }
+  },
+  "geometry": {
+    "icon_corner_radius_ratio": 0.22,
+    "card_border_radius_px": 12,
+    "button_border_radius_px": 8,
+    "clear_space_rule": "Mínimo de 0.5x a altura do símbolo ao redor de todas as aplicações.",
+    "minimum_sizes": {
+      "horizontal_lockup_px": 140,
+      "symbol_only_px": 24,
+      "app_icon_px": 16
+    }
+  }
+}
