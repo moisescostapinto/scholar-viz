@@ -168,6 +168,29 @@ tbody tr:hover td { background: var(--hover); }
   border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 700; cursor: pointer;
 }
 .copy-btn:hover { border-color: var(--pri); }
+.ai-box {
+  margin-top: 12px; padding: 10px 12px; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--line);
+}
+.ai-head {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 8px; margin-bottom: 5px; flex-wrap: wrap;
+}
+.ai-label { font-size: 11.5px; font-weight: 800; color: var(--pri); }
+.ai-label small { font-weight: 600; color: var(--muted); margin-left: 5px; }
+.ai-text {
+  margin: 0; font-size: 12.8px; color: var(--txt); line-height: 1.48;
+  white-space: pre-wrap;
+}
+.ai-text.clamped {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ai-more {
+  margin-top: 5px; padding: 0; border: 0; background: transparent;
+  color: var(--pri); font-size: 11.5px; font-weight: 700; cursor: pointer;
+}
+.ai-more:hover { text-decoration: underline; }
 #tooltip {
   position: fixed; pointer-events: none; z-index: 999; display: none;
   background: #0F172A; color: #F8FAFC; border: 1px solid #38BDF8;
@@ -177,7 +200,8 @@ tbody tr:hover td { background: var(--hover); }
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 14px 16px 26px; }
 @media print {
   body { background: #FFF; color: #0F172A; }
-  .filter-bar, .theme-btn, .copy-btn, #tooltip { display: none !important; }
+  .filter-bar, .theme-btn, .copy-btn, .ai-more, #tooltip { display: none !important; }
+  .ai-text.clamped { display: block !important; overflow: visible !important; -webkit-line-clamp: unset !important; }
   .card, section { break-inside: avoid; page-break-inside: avoid; }
   header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
@@ -185,6 +209,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 14px
 
 _JS = r"""
 const ALL_REFS = __DATA_JSON__;
+const AI_ANALYSES = __AI_JSON__;
 const state = { q: '', yMin: '', yMax: '', citMin: '', tipo: '', author: '', year: '', venue: '', kw: '', sortCol: 'year', sortRev: true };
 
 const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -346,7 +371,7 @@ function renderScatter(refs) {
     svg.appendChild(c);
   });
   const axX = svgEl('text', { x: W / 2, y: H - 8, 'text-anchor': 'middle', 'font-size': '10.5', fill: 'var(--muted)' });
-  axX.textContent = `${minY} — ${maxY}`; svg.appendChild(axX);
+  axX.textContent = `${minY} - ${maxY}`; svg.appendChild(axX);
   const axY = svgEl('text', { x: 8, y: padT + 6, 'font-size': '10', fill: 'var(--muted)' });
   axY.textContent = `${maxC} cit.`; svg.appendChild(axY);
   host.appendChild(svg);
@@ -518,6 +543,92 @@ document.getElementById('theme-btn').onclick = () => {
   document.getElementById('theme-btn').textContent = document.body.classList.contains('dark') ? '☀' : '☾';
 };
 
+function copyTextSafe(text, btn, oldLabel) {
+  const done = () => {
+    btn.textContent = 'Copiado!';
+    setTimeout(() => btn.textContent = oldLabel, 1300);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+function fallbackCopy(text, cb) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta); cb();
+}
+
+function makeAiCardHtml(slug, extraTitle) {
+  const entry = AI_ANALYSES[slug];
+  if (!entry || !entry.text) return '';
+  const meta = [entry.provider_label || entry.provider || 'IA', entry.model || ''].filter(Boolean).join(' · ');
+  const heading = extraTitle ? `Análise por IA: ${esc(extraTitle)}` : 'Análise por IA';
+  return `<div class="ai-box" data-ai-slug="${esc(slug)}">
+    <div class="ai-head">
+      <span class="ai-label">${heading} <small>${esc(meta)}</small></span>
+      <button class="copy-btn ai-copy" type="button">Copiar texto</button>
+    </div>
+    <p class="ai-text clamped">${esc(entry.text)}</p>
+    <button class="ai-more" type="button" style="display:none">Leia mais</button>
+  </div>`;
+}
+
+function mountAiCards() {
+  const mapped = new Set([
+    'publicacoes_por_ano', 'citacoes_vs_ano', 'autores_mais_publicados',
+    'periodicos_e_eventos', 'nuvem_de_palavras', 'rede_de_coautoria'
+  ]);
+  document.querySelectorAll('[data-ai-slot]').forEach(slot => {
+    slot.innerHTML = makeAiCardHtml(slot.dataset.aiSlot);
+  });
+  const extrasHost = document.getElementById('extra-ai-section');
+  const extrasList = document.getElementById('extra-ai-list');
+  const extraTitles = {
+    termos_frequentes: 'Termos frequentes',
+    mais_citadas: 'Mais citadas',
+    evolucao_tematica: 'Evolução temática por ano',
+    heatmap_autor_ano: 'Heatmap Autor × Ano',
+    lei_de_bradford: 'Lei de Bradford',
+    lei_de_lotka: 'Lei de Lotka',
+    coocorrencia_palavras: 'Coocorrência de palavras-chave',
+    nuvem_comparativa: 'Nuvem comparativa de períodos'
+  };
+  const extraHtml = Object.keys(AI_ANALYSES)
+    .filter(slug => !mapped.has(slug) && AI_ANALYSES[slug] && AI_ANALYSES[slug].text)
+    .map(slug => makeAiCardHtml(slug, extraTitles[slug] || slug))
+    .join('');
+  if (extraHtml) {
+    extrasHost.style.display = 'block';
+    extrasList.innerHTML = extraHtml;
+  } else {
+    extrasHost.style.display = 'none';
+  }
+  document.querySelectorAll('.ai-box').forEach(box => {
+    const slug = box.dataset.aiSlug;
+    const textEl = box.querySelector('.ai-text');
+    const moreBtn = box.querySelector('.ai-more');
+    const copyBtn = box.querySelector('.ai-copy');
+    const raw = (AI_ANALYSES[slug] && AI_ANALYSES[slug].text) || '';
+    if (copyBtn) copyBtn.onclick = () => copyTextSafe(raw, copyBtn, 'Copiar texto');
+    if (textEl && moreBtn) {
+      requestAnimationFrame(() => {
+        if (textEl.scrollHeight > textEl.clientHeight + 2) {
+          moreBtn.style.display = 'inline-block';
+          moreBtn.onclick = () => {
+            const clamped = textEl.classList.toggle('clamped');
+            moreBtn.textContent = clamped ? 'Leia mais' : 'Mostrar menos';
+          };
+        }
+      });
+    }
+  });
+}
+
+mountAiCards();
 render();
 """
 
@@ -542,13 +653,25 @@ def _serialize_refs(refs: list) -> str:
     return json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
 
 
-def generate_report(refs: list, output_path: str, source_name: str = "") -> str:
+def generate_report(refs: list, output_path: str, source_name: str = "",
+                    ai_analyses: dict | None = None, include_ai: bool = True) -> str:
     """Gera o relatório HTML interativo autocontido (100% offline) e retorna o caminho."""
     stats = compute_stats(refs)
     sub = f"Fonte: {source_name} · " if source_name else ""
     sub += f"Gerado em {datetime.now().strftime('%d/%m/%Y %H:%M')} · {stats['total']} referência(s)"
     favicon_uri = "data:image/svg+xml," + urllib.parse.quote(_FAVICON_SVG)
-    js_code = _JS.replace("__DATA_JSON__", _serialize_refs(refs))
+    ai_payload = {}
+    if include_ai and ai_analyses:
+        for slug, entry in ai_analyses.items():
+            if isinstance(entry, dict) and entry.get("text"):
+                ai_payload[slug] = {
+                    "text": entry.get("text", ""),
+                    "provider": entry.get("provider", ""),
+                    "provider_label": entry.get("provider_label", ""),
+                    "model": entry.get("model", ""),
+                }
+    ai_json = json.dumps(ai_payload, ensure_ascii=False).replace("</", "<\\/")
+    js_code = _JS.replace("__DATA_JSON__", _serialize_refs(refs)).replace("__AI_JSON__", ai_json)
 
     doc = f"""<!DOCTYPE html>
 <html lang="pt-BR">
@@ -585,15 +708,16 @@ def generate_report(refs: list, output_path: str, source_name: str = "") -> str:
   <div id="kpis" class="cards"></div>
 
   <div class="grid-2">
-    <section><h2>Publicações por ano <small>clique para filtrar</small></h2><div id="chart-year"></div></section>
-    <section><h2>Dispersão Citações × Ano <small>passe o mouse</small></h2><div id="chart-scatter"></div></section>
+    <section><h2>Publicações por ano <small>clique para filtrar</small></h2><div id="chart-year"></div><div data-ai-slot="publicacoes_por_ano"></div></section>
+    <section><h2>Dispersão Citações × Ano <small>passe o mouse</small></h2><div id="chart-scatter"></div><div data-ai-slot="citacoes_vs_ano"></div></section>
   </div>
   <div class="grid-2">
-    <section><h2>Top autores <small>clique para filtrar</small></h2><div id="chart-authors"></div></section>
-    <section><h2>Periódicos e eventos <small>clique para filtrar</small></h2><div id="chart-venues"></div></section>
+    <section><h2>Top autores <small>clique para filtrar</small></h2><div id="chart-authors"></div><div data-ai-slot="autores_mais_publicados"></div></section>
+    <section><h2>Periódicos e eventos <small>clique para filtrar</small></h2><div id="chart-venues"></div><div data-ai-slot="periodicos_e_eventos"></div></section>
   </div>
-  <section><h2>Palavras-chave e termos frequentes <small>clique para filtrar</small></h2><div id="chart-kw" class="kw-cloud"></div></section>
-  <section><h2>Rede interativa de coautoria <small>passe o mouse ou clique em um autor</small></h2><div id="chart-net"></div></section>
+  <section><h2>Palavras-chave e termos frequentes <small>clique para filtrar</small></h2><div id="chart-kw" class="kw-cloud"></div><div data-ai-slot="nuvem_de_palavras"></div></section>
+  <section><h2>Rede interativa de coautoria <small>passe o mouse ou clique em um autor</small></h2><div id="chart-net"></div><div data-ai-slot="rede_de_coautoria"></div></section>
+  <section id="extra-ai-section" style="display:none"><h2>Análises adicionais por IA <small>gráficos complementares e avançados</small></h2><div id="extra-ai-list"></div></section>
   <section>
     <h2>Referências <small>clique no cabeçalho para ordenar</small></h2>
     <div style="overflow-x:auto">
